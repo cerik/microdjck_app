@@ -1,0 +1,61 @@
+--- a/btd/src/bluez.rs
++++ b/btd/src/bluez.rs
+@@
+     // The PIN check therefore moved above the link layer: `crate::session` serves nothing until a
+     // client passes `system.authenticate`. See `crate::pairing` for the trade that involves.
+-    let _agent = if require_pairing {
+-        Some(
+-            bt.register_agent(Agent {
+-                request_default: true,
+-                ..Default::default()
+-            })
+-            .await?,
+-        )
++    //
++    // ## One handler is not `None`, and the reason is measured
++    //
++    // A central that asks for **MITM** (HarmonyOS and iOS both do, with
++    // `Authentication requirement: Bonding, MITM, SC`) meets our `NoInputNoOutput` and the spec
++    // then selects **Numeric Comparison** — not Just Works. BlueZ asks the agent to confirm a
++    // six-digit code this robot has no way to show, the agent had no handler and therefore
++    // declined, and `btmon` recorded exactly that:
++    //
++    //   < SMP: Pairing Request   IO capability: KeyboardDisplay, Bonding MITM SC
++    //   > SMP: Pairing Response  IO capability: NoInputNoOutput, Bonding MITM SC
++    //   @ MGMT: User Confirmation Negative Reply
++    //   > SMP: Pairing Failed    Reason: Numeric comparison failed (0x0c)
++    //
++    // Which reads on the phone as "PIN or device configuration incorrect", with no prompt at all.
++    // So the confirmation is answered here instead: **always confirm**. That is a real trade and
++    // it is stated rather than hidden — nobody checks the code, so the resulting bond is encrypted
++    // and carries the MITM flag without having earned it. It is still strictly better than
++    // `--insecure-no-pairing`, where the Wi-Fi passphrase crosses a link that is not even
++    // encrypted, and it is the same trade every headless device makes when it has no display.
++    let _agent = if require_pairing {
++        let confirmation: bluer::agent::RequestConfirmationFn = Box::new(|request| {
++            Box::pin(async move {
++                tracing::warn!(
++                    passkey = %format_args!("{:06}", request.passkey),
++                    device = %request.device,
++                    "numeric comparison auto-confirmed: this robot has no display, so the code \
++                     above was not checked by anybody — the bond is encrypted, its MITM flag is \
++                     nominal"
++                );
++                Ok(())
++            })
++        });
++        Some(
++            bt.register_agent(Agent {
++                request_default: true,
++                request_confirmation: Some(confirmation),
++                ..Default::default()
++            })
++            .await?,
++        )
+     } else {
+         tracing::warn!(
+             "pairing NOT required: any device in range can reach the RPC characteristic. The PIN \
+              is still enforced by the session. Bench use only."
+         );
+         None
+     };

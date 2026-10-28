@@ -1,0 +1,71 @@
+{
+  "$comment": "Microduck 手机 App 的视觉 token 唯一来源。改这里 → scripts/gen-tokens.py 生成 iOS/MicroduckApp/Sources/DesignTokens.swift 与 HarmonyOS/entry/src/main/ets/common/DesignTokens.ets。手改生成物视为错误。",
+  "version": 1,
+  "color": {
+    "bg": "#0B0F14",
+    "surface": "#151A20",
+    "surfaceRaised": "#1B222B",
+    "field": "#0C1116",
+    "stroke": "#17FFFFFF",
+    "text": "#EEF2F6",
+    "textDim": "#93A0AE",
+    "textFaint": "#6F7D8C",
+    "accent": "#FFC53D",
+    "accentSoft": "#29FFC53D",
+    "ok": "#3DDC84",
+    "okSoft": "#243DDC84",
+    "warn": "#FFB020",
+    "warnSoft": "#1FFFB020",
+    "bad": "#FF5F57",
+    "badSoft": "#24FF5F57",
+    "onAccent": "#191307",
+    "stopTop": "#FF6B63",
+    "stopBottom": "#E0453D"
+  },
+  "radius": {
+    "card": 18,
+    "button": 14,
+    "sheet": 26,
+    "pill": 999,
+    "device": 46
+  },
+  "size": {
+    "statusPillHeight": 26,
+    "badgeHeight": 22,
+    "joystickMove": 132,
+    "joystickTurn": 112,
+    "knobMove": 56,
+    "knobTurn": 46,
+    "knobTravel": 0.30,
+    "stopButtonWidth": 96,
+    "stopButtonHeight": 52,
+    "stopButtonDiameterLandscape": 88,
+    "grabWidth": 38,
+    "grabHeight": 4,
+    "hitTargetMin": 44
+  },
+  "space": {
+    "screenPadding": 16,
+    "gap": 11,
+    "pillGap": 7,
+    "cardPadding": 14,
+    "safeInsetLandscape": { "left": 44, "right": 44, "bottom": 21 }
+  },
+  "type": {
+    "title": { "size": 19, "weight": 600 },
+    "item": { "size": 15, "weight": 600 },
+    "body": { "size": 13, "weight": 400 },
+    "secondary": { "size": 12, "weight": 400 },
+    "pill": { "size": 11, "weight": 600 },
+    "badge": { "size": 10.5, "weight": 400 },
+    "readout": { "size": 10.5, "weight": 400, "monospacedDigits": true },
+    "kicker": { "size": 13, "weight": 600, "letterSpacingEm": 0.06, "uppercase": true }
+  },
+  "lineHeight": { "body": 1.55, "hint": 1.7 },
+  "motion": { "sheetUpMs": 260, "toastMs": 1900, "stepMs": 300 },
+  "orientation": {
+    "policy": "portrait_except_driving",
+    "driving": "landscape",
+    "others": "portrait"
+  }
+}

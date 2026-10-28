@@ -1,0 +1,1136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Microduck · 驾驶页高保真原型</title>
+<style>
+  :root{
+    --bg:#07090b; --panel:#0e1216; --card:#151a20; --card2:#1b222b;
+    --stroke:rgba(255,255,255,.09); --text:#eef2f6; --dim:#93a0ae;
+    --accent:#ffc53d; --ok:#3ddc84; --warn:#ffb020; --bad:#ff5f57;
+    --radius:20px;
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none !important}
+  html,body{height:100%}
+  body{
+    margin:0;padding:24px;min-height:100vh;color:var(--text);
+    background:radial-gradient(1200px 700px at 18% -10%,#16202b 0%,#07090b 62%);
+    font-family:system-ui,-apple-system,"HarmonyOS Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;gap:26px;align-items:flex-start;justify-content:center;
+  }
+
+  /* ---------- 左侧开发面板 ---------- */
+  .panel{width:300px;flex:0 0 300px;position:sticky;top:24px;display:flex;flex-direction:column;gap:14px}
+  .panel h2{margin:0;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:600}
+  .panel .box{background:var(--panel);border:1px solid var(--stroke);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  .btn{
+    flex:1 1 auto;min-width:64px;padding:9px 10px;border-radius:11px;cursor:pointer;
+    background:var(--card);border:1px solid var(--stroke);color:var(--text);font-size:13px;
+    transition:.15s;font-family:inherit;
+  }
+  .btn:hover{background:var(--card2);border-color:rgba(255,255,255,.18)}
+  .btn.on{background:rgba(255,197,61,.14);border-color:rgba(255,197,61,.55);color:#ffd873}
+  .btn.scene.on{background:rgba(255,95,87,.14);border-color:rgba(255,95,87,.5);color:#ff9d97}
+  .panel .note{font-size:12px;line-height:1.65;color:var(--dim);margin:0}
+  .panel .note b{color:#c9d3de;font-weight:600}
+  .panel .kicker{font-size:11px;color:#6f7d8c;letter-spacing:.06em}
+
+  /* ---------- 设备 ---------- */
+  .device-area{display:flex;justify-content:center;align-items:flex-start}
+  .device{
+    position:relative;width:393px;height:852px;border-radius:46px;background:#05070a;
+    border:10px solid #12161b;overflow:hidden;
+    box-shadow:0 40px 90px rgba(0,0,0,.6), inset 0 0 0 1px #2a313a;
+    transition:width .28s ease,height .28s ease,border-radius .28s ease;
+  }
+  .device.landscape{width:852px;height:393px;border-radius:34px}
+  .device.harmony{border-radius:38px;border-width:8px}
+  .app{position:absolute;inset:0;display:flex;flex-direction:column;background:linear-gradient(180deg,#0a0e12 0%,#0a0d11 45%,#0b0f14 100%)}
+
+  .statusbar{height:40px;flex:0 0 40px;display:flex;align-items:center;justify-content:space-between;padding:0 22px;font-size:12px;color:#7f8b98;letter-spacing:.02em}
+  .statusbar .right{display:flex;gap:6px;align-items:center}
+  .device.harmony .statusbar{padding:0 18px}
+
+  .screen{flex:1;display:flex;flex-direction:column;min-height:0;padding:4px 16px 14px;gap:12px;overflow-y:auto;overflow-x:hidden}
+  .screen::-webkit-scrollbar{width:0}
+
+  /* ---------- 发现页 ---------- */
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 2px}
+  .brand{display:flex;align-items:center;gap:11px}
+  .logo{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;font-size:22px;background:linear-gradient(160deg,#2a2416,#191d22);border:1px solid var(--stroke)}
+  .brand h1{font-size:19px;margin:0;letter-spacing:.01em}
+  .brand p{margin:2px 0 0;font-size:12px;color:var(--dim)}
+  .icon-btn{width:38px;height:38px;border-radius:12px;background:var(--card);border:1px solid var(--stroke);color:var(--text);font-size:16px;cursor:pointer}
+  .icon-btn:hover{background:var(--card2)}
+
+  .scanline{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);padding:0 2px}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px rgba(61,220,132,.12)}
+  .dot.pulse{animation:pulse 1.6s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+  .robot-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+  .robot-item{
+    display:flex;align-items:center;gap:12px;padding:14px;border-radius:16px;cursor:pointer;
+    background:var(--card);border:1px solid var(--stroke);transition:.15s;
+  }
+  .robot-item:hover{background:var(--card2);border-color:rgba(255,255,255,.17);transform:translateY(-1px)}
+  .robot-avatar{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:20px;background:linear-gradient(160deg,#20262e,#141a20);border:1px solid var(--stroke)}
+  .robot-meta{flex:1;min-width:0}
+  .robot-meta .name{font-size:15px;font-weight:600;display:flex;align-items:center;gap:7px}
+  .robot-meta .addr{font-size:12px;color:var(--dim);margin-top:3px;font-variant-numeric:tabular-nums}
+  .tag{font-size:10px;padding:2px 6px;border-radius:6px;border:1px solid rgba(61,220,132,.35);color:#8ef0b6;background:rgba(61,220,132,.1);font-weight:600;letter-spacing:.02em}
+  .tag.grey{border-color:var(--stroke);color:var(--dim);background:rgba(255,255,255,.03)}
+  .chev{color:#5b6773;font-size:18px}
+  .ghost-btn{padding:12px;border-radius:14px;background:transparent;border:1px dashed rgba(255,255,255,.16);color:var(--dim);font-size:13px;cursor:pointer;font-family:inherit}
+  .ghost-btn:hover{color:var(--text);border-color:rgba(255,255,255,.3)}
+  .hint{margin:0;font-size:11.5px;line-height:1.7;color:#77838f}
+  .hint b{color:#c3ccd6;font-weight:600}
+
+  /* ---------- 连接页（sheet） ---------- */
+  .sheet{
+    position:absolute;inset:0;z-index:40;display:flex;flex-direction:column;justify-content:flex-end;
+    background:rgba(3,5,7,.62);backdrop-filter:blur(6px);
+  }
+  .sheet .sheet-body{
+    background:linear-gradient(180deg,#151b22,#10151b);border-top:1px solid var(--stroke);
+    border-radius:26px 26px 0 0;padding:20px 20px calc(20px + env(safe-area-inset-bottom,0px));
+    display:flex;flex-direction:column;gap:14px;animation:up .26s ease;
+  }
+  @keyframes up{from{transform:translateY(30px);opacity:.4}to{transform:none;opacity:1}}
+  .sheet-head{display:flex;align-items:center;justify-content:space-between}
+  .sheet-head h3{margin:0;font-size:16px}
+  .sheet-head .sub{font-size:12px;color:var(--dim);margin-top:3px}
+  .sheet-head button{background:none;border:0;color:var(--dim);font-size:20px;cursor:pointer;padding:0 4px}
+  .sheet-close{line-height:1}
+  .sheet-body .grab{width:38px;height:4px;border-radius:2px;background:#2b333d;margin:-8px auto 2px}
+
+  .steps{display:flex;flex-direction:column;gap:10px;padding:2px 0}
+  .step{display:flex;align-items:center;gap:10px;font-size:13px;color:#6d7a87;transition:.2s}
+  .step i{width:18px;height:18px;border-radius:50%;border:1.5px solid #333c47;display:grid;place-items:center;font-style:normal;font-size:10px;flex:0 0 18px}
+  .step.active{color:#dfe6ee}
+  .step.active i{border-color:var(--accent);box-shadow:0 0 0 4px rgba(255,197,61,.1)}
+  .step.active i::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);animation:pulse 1s infinite}
+  .step.done{color:#9fb0bf}
+  .step.done i{border-color:rgba(61,220,132,.6);background:rgba(61,220,132,.14)}
+  .step.done i::after{content:"✓";color:#8ef0b6;font-size:11px}
+  .step.fail{color:#ff9d97}
+  .step.fail i{border-color:rgba(255,95,87,.6);background:rgba(255,95,87,.14)}
+  .step.fail i::after{content:"!";color:#ff9d97;font-weight:700}
+
+  .fail-box{border:1px solid rgba(255,95,87,.3);background:rgba(255,95,87,.08);border-radius:14px;padding:12px;font-size:12.5px;line-height:1.65;color:#ffc9c5}
+  .fail-box b{color:#ffd9d6}
+  .fail-box .why{color:#ff9d97;display:block;margin-top:6px;font-size:12px}
+
+  /* ---------- 驾驶页 ---------- */
+  .drive{display:flex;flex-direction:column;gap:11px;flex:1;min-height:0}
+  .drive-top{display:flex;align-items:center;gap:10px;padding:2px}
+  .drive-top .back{width:34px;height:34px;border-radius:11px;background:var(--card);border:1px solid var(--stroke);color:var(--text);cursor:pointer;font-size:16px}
+  .drive-top .who{flex:1;min-width:0}
+  .drive-top .who .n{font-size:14px;font-weight:600}
+  .drive-top .who .a{font-size:11px;color:var(--dim);font-variant-numeric:tabular-nums}
+  .chan{display:flex;align-items:center;gap:6px;font-size:11px;padding:5px 9px;border-radius:999px;border:1px solid rgba(61,220,132,.35);background:rgba(61,220,132,.1);color:#8ef0b6;font-weight:600}
+  .chan.bad{border-color:rgba(255,95,87,.4);background:rgba(255,95,87,.12);color:#ff9d97}
+  .chan.warn{border-color:rgba(255,176,32,.4);background:rgba(255,176,32,.12);color:#ffd08a}
+
+  .video{
+    position:relative;aspect-ratio:16/9;border-radius:18px;overflow:hidden;
+    background:#05080a;border:1px solid var(--stroke);flex:0 0 auto;
+  }
+  .video .bars{position:absolute;inset:0;opacity:.13;
+    background:linear-gradient(90deg,#fff 0 14.28%,#ffd400 0 28.56%,#00e5e5 0 42.84%,#00c853 0 57.12%,#e91e63 0 71.4%,#ff3b30 0 85.68%,#2d5bff 0 100%)}
+  .video .grid{position:absolute;inset:0;opacity:.16;
+    background-image:linear-gradient(rgba(255,255,255,.18) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.18) 1px,transparent 1px);
+    background-size:36px 36px}
+  .video .vlabel{position:absolute;left:10px;top:10px;display:flex;gap:6px;flex-wrap:wrap}
+  .video .vbadge{font-size:10.5px;padding:4px 8px;border-radius:8px;background:rgba(6,10,14,.72);border:1px solid rgba(255,255,255,.12);color:#cfd8e2;backdrop-filter:blur(4px)}
+  .video .vbadge.accent{color:#ffd873;border-color:rgba(255,197,61,.35);background:rgba(255,197,61,.12)}
+  .video .vstats{position:absolute;right:10px;top:10px;display:flex;gap:6px}
+  .video .center{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
+  .video .center .t1{font-size:13px;color:#c6d0da;font-weight:600}
+  .video .center .t2{font-size:11px;color:#7c8894;margin-top:4px}
+  .video .offline{position:absolute;inset:0;background:rgba(4,6,8,.66);display:grid;place-items:center;text-align:center;padding:12px}
+  .video .offline .big{font-size:14px;font-weight:600;color:#ffd9d6}
+  .video .offline .small{font-size:11.5px;color:#c3ccd6;margin-top:6px;line-height:1.6}
+
+  .pills{display:flex;gap:7px;flex-wrap:wrap}
+  .pill{font-size:11px;padding:6px 10px;border-radius:999px;background:var(--card);border:1px solid var(--stroke);color:#b9c4cf;display:flex;gap:5px;align-items:center;font-variant-numeric:tabular-nums}
+  .pill b{color:#e9eff5;font-weight:600}
+  .pill.ok{color:#9fe9bd}
+  .pill.warn{color:#ffd08a;border-color:rgba(255,176,32,.35);background:rgba(255,176,32,.09)}
+
+  .pads{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;padding:4px 6px 2px;flex:1;min-height:0}
+  .pad-wrap{display:flex;flex-direction:column;align-items:center;gap:7px}
+  .pad{
+    position:relative;width:132px;height:132px;border-radius:50%;touch-action:none;user-select:none;
+    background:radial-gradient(circle at 50% 42%,#1d242c,#11161b 72%);
+    border:1px solid rgba(255,255,255,.1);box-shadow:inset 0 6px 22px rgba(0,0,0,.5);
+  }
+  .pad::after{content:"";position:absolute;inset:26px;border-radius:50%;border:1px dashed rgba(255,255,255,.07)}
+  .pad.turn{width:112px;height:112px}
+  .knob{
+    position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;
+    background:radial-gradient(circle at 38% 32%,#3a444f,#1b222a);
+    border:1px solid rgba(255,255,255,.16);box-shadow:0 6px 16px rgba(0,0,0,.5);
+    transition:transform .08s linear;
+  }
+  .pad.turn .knob{width:46px;height:46px;margin:-23px 0 0 -23px}
+  .pad .cap{position:absolute;font-size:9.5px;color:#5f6b77;letter-spacing:.06em}
+  .pad .cap.up{top:9px;left:50%;transform:translateX(-50%)}
+  .pad .cap.down{bottom:9px;left:50%;transform:translateX(-50%)}
+  .pad .cap.left{left:9px;top:50%;transform:translateY(-50%)}
+  .pad .cap.right{right:9px;top:50%;transform:translateY(-50%)}
+  .pad.disabled{opacity:.35;filter:saturate(.3)}
+  .pad-label{font-size:10.5px;color:#6f7c89;letter-spacing:.03em}
+
+  .actions{display:flex;align-items:center;gap:10px;padding:0 2px 2px}
+  .act{flex:1;padding:13px 8px;border-radius:15px;background:var(--card);border:1px solid var(--stroke);color:#dfe6ee;font-size:13px;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:7px}
+  .act:hover{background:var(--card2)}
+  .act:disabled{opacity:.42;cursor:not-allowed}
+  .act.stop{
+    flex:0 0 96px;background:linear-gradient(180deg,#ff6b63,#e0453d);border-color:rgba(255,255,255,.16);
+    color:#fff;font-weight:700;letter-spacing:.04em;box-shadow:0 8px 22px rgba(224,69,61,.35);
+  }
+  .act.stop:active{transform:translateY(1px)}
+
+  .readout{
+    display:flex;justify-content:space-between;gap:10px;font-size:10.5px;color:#66727f;
+    font-variant-numeric:tabular-nums;padding:0 3px 2px;
+  }
+  .readout b{color:#a9b5c1;font-weight:600}
+
+  .banner{
+    display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border-radius:13px;font-size:12px;line-height:1.55;
+    background:rgba(255,176,32,.1);border:1px solid rgba(255,176,32,.3);color:#ffd8a0;
+  }
+  .banner.bad{background:rgba(255,95,87,.1);border-color:rgba(255,95,87,.32);color:#ffc0bb}
+  .banner .i{font-size:13px;line-height:1.4}
+
+  /* 横屏：视频满屏 + 悬浮控件 */
+  .device.landscape .drive{position:relative;gap:0}
+  .device.landscape .video{position:absolute;inset:0;aspect-ratio:auto;border-radius:0;border:0}
+  .device.landscape .drive-top{position:absolute;left:14px;right:14px;top:6px;z-index:6;background:linear-gradient(180deg,rgba(4,6,8,.66),transparent);padding:6px 4px 14px}
+  .device.landscape .pills{position:absolute;left:12px;top:52px;z-index:5;max-width:44%}
+  .device.landscape .pads{position:absolute;left:0;right:0;bottom:6px;padding:0 16px;z-index:5;align-items:flex-end}
+  .device.landscape .actions{position:absolute;left:50%;transform:translateX(-50%);top:6px;flex-direction:row;z-index:6;width:auto;gap:8px}
+  .device.landscape .actions .act{width:auto;padding:8px 12px;font-size:12px;border-radius:12px;background:rgba(18,23,29,.82);backdrop-filter:blur(6px)}
+  .device.landscape .actions .act.stop{flex:0 0 auto;width:auto;height:auto;border-radius:12px;padding:8px 16px;font-size:12px}
+  .device.landscape .readout{position:absolute;left:50%;transform:translateX(-50%);bottom:6px;z-index:4;color:#9aa7b4;background:rgba(6,10,14,.5);padding:3px 8px;border-radius:8px}
+  .device.landscape .banner{position:absolute;left:50%;transform:translateX(-50%);top:96px;z-index:6;max-width:64%}
+  .device.landscape .pad-label{color:#8b98a5}
+
+  /* ---------- 技能 / 健康 / 设置 sheet ---------- */
+  .grid-skills{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+  .skill{
+    padding:12px 8px;border-radius:14px;background:var(--card);border:1px solid var(--stroke);
+    display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;font-family:inherit;color:var(--text);
+  }
+  .skill:hover{background:var(--card2);border-color:rgba(255,255,255,.18)}
+  .skill .em{font-size:20px}
+  .skill .nm{font-size:11.5px;font-weight:600}
+  .skill .sub{font-size:9.5px;color:#78848f}
+  .skill:disabled{opacity:.45;cursor:not-allowed}
+
+  .kv{display:flex;justify-content:space-between;align-items:center;font-size:13px;padding:10px 2px;border-bottom:1px solid rgba(255,255,255,.06)}
+  .kv:last-child{border-bottom:0}
+  .kv .k{color:var(--dim);font-size:12.5px}
+  .kv .v{font-variant-numeric:tabular-nums;display:flex;gap:8px;align-items:center}
+  .kv .v.good{color:#9fe9bd}
+  .kv .v.bad{color:#ff9d97}
+  .kv .v.warn{color:#ffd08a}
+
+  .chips{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 6px}
+  .chip{font-size:10.5px;padding:4px 8px;border-radius:8px;background:rgba(255,95,87,.12);border:1px solid rgba(255,95,87,.32);color:#ffb3ae;font-variant-numeric:tabular-nums}
+  .chip.ok{background:rgba(61,220,132,.1);border-color:rgba(61,220,132,.28);color:#8ef0b6}
+
+  .battbar{width:74px;height:6px;border-radius:3px;background:#232b33;overflow:hidden}
+  .battbar i{display:block;height:100%;background:linear-gradient(90deg,#3ddc84,#7fe8a9)}
+
+  .switch-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 2px;border-bottom:1px solid rgba(255,255,255,.06)}
+  .switch-row:last-child{border-bottom:0}
+  .switch-row .lab{font-size:13px}
+  .switch-row .desc{font-size:11px;color:#78848f;margin-top:3px;line-height:1.5}
+  .sw{width:44px;height:26px;border-radius:999px;background:#242c35;border:1px solid var(--stroke);position:relative;cursor:pointer;flex:0 0 44px;transition:.18s}
+  .sw::after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#8b98a5;transition:.18s}
+  .sw.on{background:rgba(255,197,61,.25);border-color:rgba(255,197,61,.5)}
+  .sw.on::after{left:20px;background:var(--accent)}
+  .locked{opacity:.6}
+  .lock{font-size:12px;color:#8b98a5}
+
+  /* ---------- toast ---------- */
+  .toast{
+    position:absolute;left:50%;bottom:96px;transform:translate(-50%,10px);z-index:60;
+    background:rgba(20,26,33,.96);border:1px solid rgba(255,255,255,.14);color:#e8eef5;
+    padding:10px 14px;border-radius:12px;font-size:12.5px;max-width:82%;text-align:center;
+    box-shadow:0 12px 30px rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:.2s;
+  }
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .toast.bad{border-color:rgba(255,95,87,.4);color:#ffc9c5}
+
+  /* ---------- 协议标注：独立浮层，不改动控件布局 ---------- */
+  .ann-layer{position:absolute;inset:0;pointer-events:none;z-index:65}
+  .ann-pin{
+    position:absolute;width:17px;height:17px;border-radius:50%;transform:translate(-50%,-50%);
+    background:#ffc53d;color:#191307;font:700 9.5px/17px system-ui,sans-serif;text-align:center;
+    box-shadow:0 0 0 2px rgba(0,0,0,.65),0 2px 6px rgba(0,0,0,.5);
+  }
+  .ann-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px;max-height:230px;overflow:auto}
+  .ann-list li{display:flex;gap:8px;align-items:flex-start;font-size:11px;line-height:1.45;color:#a9b5c1}
+  .ann-list li b{
+    flex:0 0 17px;width:17px;height:17px;border-radius:50%;background:#ffc53d;color:#191307;
+    font:700 9.5px/17px system-ui,sans-serif;text-align:center;
+  }
+  .ann-list code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#ffd873;font-size:10.5px}
+
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none !important;transition:none !important}
+  }
+  @media (max-width:1180px){
+    body{gap:16px;padding:14px}
+    .device{zoom:.82}
+    .device.landscape{zoom:.70}
+  }
+  @media (max-width:900px){
+    body{flex-direction:column;align-items:center;overflow-x:hidden}
+    .panel{position:static;width:min(100%,560px);flex:0 0 auto}
+    .device{zoom:1}
+    .device.landscape{zoom:.66}
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ 开发面板（不属于 App） ============ -->
+<aside class="panel">
+  <div class="box">
+    <h2>方案</h2>
+    <p class="note">
+      <b>原生双端</b>：iOS（Swift）+ HarmonyOS NEXT（ArkTS）。<br>
+      传输沿用现有机器人端：<b>8080 页面/快照</b> + <b>8443 WebRTC</b>，<b>不修改 robotd/mediad</b>。
+    </p>
+    <p class="kicker">换 Wi‑Fi / 执行 OTA 在 route.rs 里被拒绝，本原型按「需要蓝牙」处理。</p>
+  </div>
+
+  <div class="box">
+    <h2>设备</h2>
+    <div class="row">
+      <button class="btn on" data-device="iphone">iPhone 15</button>
+      <button class="btn" data-device="harmony">HarmonyOS</button>
+    </div>
+    <div class="row">
+      <button class="btn" id="rotateBtn">横屏 / 竖屏</button>
+      <button class="btn" id="annotBtn">协议标注</button>
+    </div>
+  </div>
+
+  <div class="box">
+    <h2>场景（点一下即重连）</h2>
+    <div class="row">
+      <button class="btn scene on" data-scenario="normal">正常</button>
+      <button class="btn scene" data-scenario="nosignal">8443 不通</button>
+    </div>
+    <div class="row">
+      <button class="btn scene" data-scenario="camera">有摄像头</button>
+      <button class="btn scene" data-scenario="servos">缺 2 颗舵机</button>
+    </div>
+    <div class="row">
+      <button class="btn scene" data-scenario="drop">运行中掉线</button>
+      <button class="btn" id="resetBtn">回到首页</button>
+    </div>
+  </div>
+
+  <div class="box">
+    <h2>这版原型要验证的</h2>
+    <p class="note">
+      1. 从「选机器人」到「能开」是否 ≤3 次点击；<br>
+      2. 通道/视频/健康三类状态是否一眼可辨；<br>
+      3. 8443 不通时是否说清原因，而不是「连接失败」；<br>
+      4. 横屏驾驶是否单手可操作；<br>
+      5. 无摄像头板子（你现在的 Orange Pi）是否不被当成故障。
+    </p>
+  </div>
+
+  <div class="box" id="annBox" hidden>
+    <h2>协议标注</h2>
+    <ol class="ann-list" id="annList"></ol>
+  </div>
+</aside>
+
+<!-- ============ 设备 ============ -->
+<main class="device-area">
+  <div class="device" id="device">
+    <div class="app" id="app">
+
+      <div class="statusbar">
+        <span id="clock">9:41</span>
+        <span class="right"><span>▲▲▲</span><span>Wi‑Fi</span><span>86%</span></span>
+      </div>
+
+      <!-- ---------- 发现页 ---------- -->
+      <section class="screen" id="s-discover">
+        <header class="topbar">
+          <div class="brand">
+            <div class="logo">🦆</div>
+            <div>
+              <h1>Microduck</h1>
+              <p id="discSub">同一 Wi‑Fi · 局域网内 2 台</p>
+            </div>
+          </div>
+          <button class="icon-btn" data-open="settings" aria-label="设置">⚙</button>
+        </header>
+
+        <div class="scanline"><span class="dot pulse"></span><span id="scanText">正在扫描局域网 …</span></div>
+
+        <ul class="robot-list" id="robotList">
+          <li class="robot-item" data-robot="duck-3f2a" data-ip="192.168.3.119" data-label="system.info · mDNS 发现">
+            <div class="robot-avatar">🦆</div>
+            <div class="robot-meta">
+              <div class="name">duck-3f2a <span class="tag">已配对</span></div>
+              <div class="addr">192.168.3.119 · 在线 · -52 dBm</div>
+            </div>
+            <span class="chev">›</span>
+          </li>
+          <li class="robot-item" data-robot="duck-lab" data-ip="192.168.3.124">
+            <div class="robot-avatar">🦆</div>
+            <div class="robot-meta">
+              <div class="name">duck-lab</div>
+              <div class="addr">192.168.3.124 · 在线 · -67 dBm</div>
+            </div>
+            <span class="chev">›</span>
+          </li>
+          <li class="robot-item" data-robot="duck-7c01" data-ip="10.42.0.1">
+            <div class="robot-avatar">📶</div>
+            <div class="robot-meta">
+              <div class="name">duck-7c01 <span class="tag grey">热点</span></div>
+              <div class="addr">10.42.0.1 · 板子自身热点</div>
+            </div>
+            <span class="chev">›</span>
+          </li>
+        </ul>
+
+        <button class="ghost-btn" id="manualAdd">＋ 手动输入 IP</button>
+        <p class="hint">没有看到机器人？确认手机与它<b>在同一 Wi‑Fi</b>，或连接机器人的热点 <b>duck</b>（密码在机身标签上）。访客 Wi‑Fi 常开「AP 隔离」，会 ping 得通但页面打不开。</p>
+      </section>
+
+      <!-- ---------- 驾驶页 ---------- -->
+      <section class="screen" id="s-drive" hidden>
+        <div class="drive">
+          <div class="drive-top">
+            <button class="back" id="backBtn" aria-label="返回">‹</button>
+            <div class="who">
+              <div class="n" id="drvName">duck-3f2a</div>
+              <div class="a" id="drvAddr">192.168.3.119 · 8443</div>
+            </div>
+            <div class="chan" id="chanPill"><span class="dot" style="width:6px;height:6px;box-shadow:none"></span><span id="chanText">channel ok</span></div>
+            <button class="icon-btn" data-open="health" aria-label="健康">♥</button>
+          </div>
+
+          <div class="video" id="video" data-label="native WebRTC · H.264 track">
+            <div class="bars"></div>
+            <div class="grid"></div>
+            <div class="vlabel">
+              <span class="vbadge" id="vMode">测试图</span>
+              <span class="vbadge" id="vFps">5 fps · 208 kbps</span>
+            </div>
+            <div class="vstats"><span class="vbadge" id="vRtt">rtt 12 ms</span></div>
+            <div class="center" id="vCenter">
+              <div>
+                <div class="t1">无摄像头 · 测试图</div>
+                <div class="t2"><code>[media] source = "test"</code>，摇杆照常可用</div>
+              </div>
+            </div>
+            <div class="offline" id="vOffline" hidden>
+              <div>
+                <div class="big" id="offTitle">链路断开 · 机器人已自行停止</div>
+                <div class="small" id="offSub">deadman 500 ms 已生效；正在重连 …</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pills" data-label="robot.health · 1 Hz">
+            <span class="pill" id="pillLoop">loop <b>50 Hz</b></span>
+            <span class="pill ok" id="pillBus">bus <b>15/15</b></span>
+            <span class="pill" id="pillMode">mode <b>walk</b></span>
+            <span class="pill" id="pillBatt"><b>64%</b> 7.62 V</span>
+          </div>
+
+          <div class="banner" id="drvBanner" hidden>
+            <span class="i">!</span><span id="drvBannerText"></span>
+          </div>
+
+          <div class="pads">
+            <div class="pad-wrap">
+              <div class="pad" id="padMove" data-label="robot.move · 10 Hz">
+                <span class="cap up">前</span><span class="cap down">后</span>
+                <span class="cap left">左</span><span class="cap right">右</span>
+                <div class="knob" id="knobMove"></div>
+              </div>
+              <div class="pad-label">移动 vx / vy</div>
+            </div>
+            <div class="pad-wrap">
+              <div class="pad turn" id="padTurn" data-label="robot.move · vyaw">
+                <span class="cap left">↺</span><span class="cap right">↻</span>
+                <div class="knob" id="knobTurn"></div>
+              </div>
+              <div class="pad-label">自转 vyaw</div>
+            </div>
+          </div>
+
+          <div class="actions">
+            <button class="act" id="standBtn" data-label="robot.init / robot.relax">🧍 站起来</button>
+            <button class="act" id="skillsBtn" data-label="robot.skills → robot.do">✨ 技能</button>
+            <button class="act stop" id="stopBtn" data-label="robot.stop">STOP</button>
+          </div>
+
+          <div class="readout">
+            <span>requested <b id="rdReq">vx 0.00 · vyaw 0.00</b></span>
+            <span>applied <b id="rdApp">vx 0.00 · vyaw 0.00</b></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- 连接 sheet ---------- -->
+      <div class="sheet" id="sheet-connect" hidden>
+        <div class="sheet-body">
+          <div class="grab"></div>
+          <div class="sheet-head">
+            <div>
+              <h3 id="connTitle">正在连接 duck-3f2a</h3>
+              <div class="sub" id="connSub">192.168.3.119 · 同一 Wi‑Fi</div>
+            </div>
+            <button class="sheet-close" id="connClose" aria-label="关闭">✕</button>
+          </div>
+
+          <div class="steps" id="connSteps">
+            <div class="step" data-i="0"><i></i><span>已连上 Wi‑Fi</span></div>
+            <div class="step" data-i="1"><i></i><span>信令 8443</span></div>
+            <div class="step" data-i="2"><i></i><span>SDP / ICE 协商</span></div>
+            <div class="step" data-i="3"><i></i><span>控制通道 datachannel</span></div>
+          </div>
+
+          <div class="fail-box" id="connFail" hidden>
+            <b id="failTitle">信令端口未响应</b>
+            <span class="why" id="failWhy">8443 没有接受连接。页面能打开只说明 8080 通，视频与控制通道在 8443。</span>
+          </div>
+
+          <div class="row">
+            <button class="btn" id="connRetry">重试</button>
+            <button class="btn" id="connSnapshot">只能看（快照 1 fps）</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ---------- 技能 sheet ---------- -->
+      <div class="sheet" id="sheet-skills" hidden>
+        <div class="sheet-body">
+          <div class="grab"></div>
+          <div class="sheet-head">
+            <div>
+              <h3>技能</h3>
+              <div class="sub">robot.skills · 点一下 = robot.do &lt;name&gt;</div>
+            </div>
+            <button class="sheet-close" data-close="skills">✕</button>
+          </div>
+          <div class="grid-skills">
+            <button class="skill" data-skill="walk"><span class="em">🚶</span><span class="nm">walk</span><span class="sub">走路策略</span></button>
+            <button class="skill" data-skill="stand"><span class="em">🧍</span><span class="nm">stand</span><span class="sub">站姿</span></button>
+            <button class="skill" data-skill="sitstand"><span class="em">🪑</span><span class="nm">sitstand</span><span class="sub">坐 → 站</span></button>
+            <button class="skill" data-skill="ground_pick"><span class="em">🤏</span><span class="nm">ground_pick</span><span class="sub">捡地面</span></button>
+            <button class="skill" data-skill="kick_left"><span class="em">🦵</span><span class="nm">kick_left</span><span class="sub">左踢 0.5 s</span></button>
+            <button class="skill" data-skill="kick_right"><span class="em">🦵</span><span class="nm">kick_right</span><span class="sub">右踢 0.5 s</span></button>
+            <button class="skill" data-skill="roulade"><span class="em">🌀</span><span class="nm">roulade</span><span class="sub">翻滚</span></button>
+            <button class="skill" data-skill="__sound"><span class="em">🔊</span><span class="nm">quack</span><span class="sub">robot.sound</span></button>
+          </div>
+          <p class="hint">未站稳时会被拒绝：<b>robot.do — not home yet</b>。先按「站起来」。</p>
+        </div>
+      </div>
+
+      <!-- ---------- 健康 sheet ---------- -->
+      <div class="sheet" id="sheet-health" hidden>
+        <div class="sheet-body">
+          <div class="grab"></div>
+          <div class="sheet-head">
+            <div>
+              <h3>健康</h3>
+              <div class="sub">robot.health · 轮询 1 Hz</div>
+            </div>
+            <button class="sheet-close" data-close="health">✕</button>
+          </div>
+
+          <div class="kv"><span class="k">总体</span><span class="v good" id="hOverall">healthy</span></div>
+          <div class="kv"><span class="k">控制环</span><span class="v" id="hLoop">50 Hz · missed 0</span></div>
+          <div class="kv"><span class="k">舵机总线</span><span class="v" id="hBus">15/15 应答</span></div>
+          <div class="chips" id="hMissing" hidden></div>
+          <div class="kv"><span class="k">IMU</span><span class="v" id="hImu">body ready (0x6a)</span></div>
+          <div class="kv"><span class="k">电池</span><span class="v" id="hBatt"><span class="battbar"><i style="width:64%"></i></span>7.62 V · 64%</span></div>
+          <div class="kv"><span class="k">温度</span><span class="v" id="hTemp">CPU 71.2 ℃</span></div>
+          <div class="kv"><span class="k">模式</span><span class="v" id="hMode">walk</span></div>
+          <p class="hint">缺少的号会逐个列出——<b>health 只问 JOINT_IDS 里那 15 个号</b>，号配错或仍在 1 Mbps 的舵机都会表现成「缺」。</p>
+        </div>
+      </div>
+
+      <!-- ---------- 设置 sheet ---------- -->
+      <div class="sheet" id="sheet-settings" hidden>
+        <div class="sheet-body">
+          <div class="grab"></div>
+          <div class="sheet-head">
+            <div>
+              <h3>设置</h3>
+              <div class="sub">只读项来自 system.info / net.status</div>
+            </div>
+            <button class="sheet-close" data-close="settings">✕</button>
+          </div>
+
+          <div class="switch-row">
+            <div><div class="lab">屏幕常亮</div><div class="desc">驾驶时保持亮屏</div></div>
+            <div class="sw on" data-switch></div>
+          </div>
+          <div class="switch-row">
+            <div><div class="lab">省流视频</div><div class="desc">视频 5 fps，控制仍 10 Hz</div></div>
+            <div class="sw" data-switch></div>
+          </div>
+          <div class="switch-row">
+            <div><div class="lab">显示诊断数据</div><div class="desc">requested / applied / rtt</div></div>
+            <div class="sw on" data-switch></div>
+          </div>
+
+          <div class="switch-row locked">
+            <div><div class="lab">更换 Wi‑Fi <span class="lock">🔒 需要蓝牙</span></div><div class="desc">net.connect 在 WebRTC 通道上被 route.rs 拒绝；靠近机器人用蓝牙，或连板子热点</div></div>
+          </div>
+          <div class="switch-row locked">
+            <div><div class="lab">应用更新 <span class="lock">🔒 需要蓝牙</span></div><div class="desc">update.apply / rollback / select 同上；这里只显示 <b>update.status</b> 只读信息</div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="toast" id="toast" hidden></div>
+      <div class="ann-layer" id="annLayer"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const $  = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+
+  /* ---------------- 状态 ---------------- */
+  const sim = { signaling:true, camera:false, servos:true, link:true };
+  const st = {
+    connected:false, snapshotOnly:false, isInit:false, mode:"idle",
+    robot:null, ip:"", linkTicker:null, videoTicker:null, healthTicker:null,
+    intent:{ vx:0, vy:0, vyaw:0 }, applied:{ vx:0, vy:0, vyaw:0 },
+    batt:64, volts:7.62
+  };
+
+  const el = {
+    app:$("#app"), device:$("#device"),
+    discover:$("#s-discover"), drive:$("#s-drive"),
+    connSheet:$("#sheet-connect"), skillsSheet:$("#sheet-skills"),
+    healthSheet:$("#sheet-health"), settingsSheet:$("#sheet-settings"),
+    chanPill:$("#chanPill"), chanText:$("#chanText"),
+    vCenter:$("#vCenter"), vOffline:$("#vOffline"), offTitle:$("#offTitle"), offSub:$("#offSub"),
+    vFps:$("#vFps"), vRtt:$("#vRtt"), vMode:$("#vMode"),
+    banner:$("#drvBanner"), bannerText:$("#drvBannerText"),
+    rdReq:$("#rdReq"), rdApp:$("#rdApp"),
+    padMove:$("#padMove"), padTurn:$("#padTurn"),
+    knobMove:$("#knobMove"), knobTurn:$("#knobTurn"),
+    standBtn:$("#standBtn"), stopBtn:$("#stopBtn"), skillsBtn:$("#skillsBtn"),
+    toast:$("#toast")
+  };
+
+  /* ---------------- 基础 UI ---------------- */
+  function showScreen(name){
+    el.discover.hidden = name !== "discover";
+    el.drive.hidden    = name !== "drive";
+  }
+  function openSheet(node){ node.hidden = false; }
+  function closeSheet(node){ node.hidden = true; }
+  function closeAllSheets(){
+    [el.connSheet, el.skillsSheet, el.healthSheet, el.settingsSheet].forEach(closeSheet);
+  }
+  let toastTimer = null;
+  function toast(msg, bad = false){
+    el.toast.textContent = msg;
+    el.toast.classList.toggle("bad", bad);
+    el.toast.hidden = false;
+    requestAnimationFrame(() => el.toast.classList.add("show"));
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      el.toast.classList.remove("show");
+      setTimeout(() => { el.toast.hidden = true; }, 220);
+    }, 1900);
+  }
+
+  /* ---------------- 通道 / 状态 ---------------- */
+  function setChannel(kind, text){
+    el.chanPill.classList.toggle("bad",  kind === "bad");
+    el.chanPill.classList.toggle("warn", kind === "warn");
+    el.chanText.textContent = text;
+  }
+  function setBanner(text, bad = false){
+    if (!text){ el.banner.hidden = true; return; }
+    el.banner.hidden = false;
+    el.banner.classList.toggle("bad", bad);
+    el.bannerText.innerHTML = text;
+  }
+  function syncControls(){
+    const live = st.connected && !st.snapshotOnly;
+    [el.padMove, el.padTurn].forEach(p => p.classList.toggle("disabled", !live));
+    el.stopBtn.disabled = !st.connected;
+    el.skillsBtn.disabled = !st.connected;
+    el.standBtn.disabled = !(st.connected || st.snapshotOnly);
+  }
+  function renderHealth(){
+    const missing = sim.servos ? [] : [23, 34];
+    const bus = 15 - missing.length;
+    $("#hOverall").textContent = missing.length ? "degraded" : "healthy";
+    $("#hOverall").className = "v " + (missing.length ? "warn" : "good");
+    $("#hBus").textContent = `${bus}/15 应答`;
+    $("#hBus").className = "v " + (missing.length ? "bad" : "good");
+    const chips = $("#hMissing");
+    chips.hidden = !missing.length;
+    chips.innerHTML = missing.map(id => `<span class="chip">ID ${id}</span>`).join("") +
+      (missing.length ? `<span class="chip ok">其余 ${bus} 颗在线</span>` : "");
+    $("#hImu").textContent = "body ready (0x6a)";
+    $("#hBatt").innerHTML = `<span class="battbar"><i style="width:${st.batt}%"></i></span>${st.volts.toFixed(2)} V · ${st.batt.toFixed(0)}%`;
+    $("#hTemp").textContent = "CPU 71.2 ℃";
+    $("#hMode").textContent = st.isInit ? "walk" : "idle";
+
+    $("#pillBus").textContent = "";
+    $("#pillBus").innerHTML = `bus <b>${bus}/15</b>`;
+    $("#pillBus").className = "pill " + (missing.length ? "warn" : "ok");
+    $("#pillBatt").innerHTML = `<b>${st.batt.toFixed(0)}%</b> ${st.volts.toFixed(2)} V`;
+    if (missing.length){
+      setBanner(`关节未应答：<b>ID ${missing.join(" / ")}</b> · 查看健康页`, false);
+    } else if (st.connected){
+      setBanner(null);
+    }
+  }
+
+  /* ---------------- 摇杆 ---------------- */
+  function bindPad(pad, knob, onMove){
+    let active = false, id = null;
+    const R = () => pad.clientWidth * 0.30;
+    function apply(e){
+      const r = pad.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2);
+      let dy = e.clientY - (r.top + r.height / 2);
+      const max = R(), d = Math.hypot(dx, dy);
+      if (d > max){ dx = dx / d * max; dy = dy / d * max; }
+      knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      onMove(dx / max, dy / max);
+    }
+    function reset(){
+      knob.style.transform = "translate(0px, 0px)";
+      onMove(0, 0);
+    }
+    pad.addEventListener("pointerdown", e => {
+      if (pad.classList.contains("disabled")) return;
+      active = true; id = e.pointerId;
+      pad.setPointerCapture(id);
+      apply(e);
+    });
+    pad.addEventListener("pointermove", e => { if (active && e.pointerId === id) apply(e); });
+    const end = e => {
+      if (!active || (e && e.pointerId !== id)) return;
+      active = false; id = null; reset();
+    };
+    pad.addEventListener("pointerup", end);
+    pad.addEventListener("pointercancel", end);
+    pad.addEventListener("lostpointercapture", end);
+    return { reset };
+  }
+
+  const moveStick = bindPad(el.padMove, el.knobMove, (x, y) => {
+    // 屏幕坐标：上 = 前进
+    st.intent.vx = +(-y).toFixed(2);
+    st.intent.vy = +( x).toFixed(2);
+  });
+  const turnStick = bindPad(el.padTurn, el.knobTurn, (x) => {
+    st.intent.vyaw = +(-x).toFixed(2);
+  });
+
+  /* ---------------- 10 Hz 意图循环 ---------------- */
+  function tick(){
+    const live = st.connected && !st.snapshotOnly;
+    if (!live){
+      st.applied.vx = 0; st.applied.vy = 0; st.applied.vyaw = 0;
+    } else if (!st.isInit){
+      // 未站稳：robot.move 被拒
+      st.applied.vx = 0; st.applied.vy = 0; st.applied.vyaw = 0;
+      setBanner("还没站稳：<b>robot.move</b> 会被拒绝（<b>not home yet</b>）· 先按「站起来」", true);
+    } else {
+      // applied 被限幅
+      const cap = 0.6;
+      st.applied.vx = Math.max(-cap, Math.min(cap, st.intent.vx));
+      st.applied.vy = Math.max(-cap, Math.min(cap, st.intent.vy));
+      st.applied.vyaw = Math.max(-cap, Math.min(cap, st.intent.vyaw));
+      setBanner(null);
+    }
+    el.rdReq.textContent = `vx ${st.intent.vx.toFixed(2)} · vyaw ${st.intent.vyaw.toFixed(2)}`;
+    el.rdApp.textContent = `vx ${st.applied.vx.toFixed(2)} · vyaw ${st.applied.vyaw.toFixed(2)}`;
+  }
+  setInterval(tick, 100);
+
+  /* ---------------- 模拟视频 / 健康 ---------------- */
+  function startVideo(){
+    stopVideo();
+    const draw = () => {
+      if (st.snapshotOnly){
+        el.vFps.textContent = "1 fps · 快照";
+        el.vRtt.textContent = "—";
+      } else {
+        const fps = 5;
+        const kbps = 180 + Math.round(Math.random() * 50);
+        const rtt  = 8 + Math.round(Math.random() * 24);
+        el.vFps.textContent = `${fps} fps · ${kbps} kbps`;
+        el.vRtt.textContent = `rtt ${rtt} ms`;
+      }
+    };
+    draw();
+    st.videoTicker = setInterval(draw, 1200);
+  }
+  function stopVideo(){ if (st.videoTicker){ clearInterval(st.videoTicker); st.videoTicker = null; } }
+
+  function startHealth(){
+    stopHealth();
+    st.healthTicker = setInterval(() => {
+      st.batt = Math.max(5, st.batt - 0.15);
+      st.volts = 6.9 + st.batt / 100 * 0.72;
+      renderHealth();
+    }, 4000);
+  }
+  function stopHealth(){ if (st.healthTicker){ clearInterval(st.healthTicker); st.healthTicker = null; } }
+
+  function renderCamera(){
+    const hasCam = sim.camera;
+    el.vCenter.hidden = hasCam || !st.connected || st.snapshotOnly;
+    el.vMode.textContent = hasCam ? "camera 640×480" : "测试图";
+    el.vMode.classList.toggle("accent", !hasCam);
+  }
+
+  /* ---------------- 连接流程 ---------------- */
+  function stepEl(i){ return $(`.step[data-i="${i}"]`, el.connSheet); }
+  function resetSteps(){
+    $$(".step", el.connSheet).forEach(s => s.className = "step");
+    $("#connFail").hidden = true;
+    $("#connTitle").textContent = `正在连接 ${st.robot}`;
+    $("#connSub").textContent = `${st.ip} · 同一 Wi‑Fi`;
+  }
+  function mark(i, cls){
+    const s = stepEl(i);
+    s.classList.remove("active", "done", "fail");
+    if (cls) s.classList.add(cls);
+  }
+
+  let connectRun = 0;
+  function connectTo(robot, ip){
+    st.robot = robot; st.ip = ip;
+    st.snapshotOnly = false;
+    $("#drvName").textContent = robot;
+    $("#drvAddr").textContent = `${ip} · 8443`;
+    resetSteps();
+    openSheet(el.connSheet);
+    const run = ++connectRun;
+
+    const guard = fn => () => { if (run === connectRun) fn(); };
+
+    mark(0, "active");
+    setTimeout(guard(() => {
+      mark(0, "done");
+      mark(1, "active");
+      if (!sim.signaling){
+        mark(1, "fail");
+        $("#connFail").hidden = false;
+        $("#failTitle").textContent = "信令端口未响应（8443）";
+        $("#failWhy").textContent = "8080 能打开只说明网页端口通；视频与控制通道在 8443。检查路由器是否 AP 隔离、板子的 mediad/webrtcsink 是否在跑，或改用「只能看」。";
+        return;
+      }
+      setTimeout(guard(() => {
+        mark(1, "done");
+        mark(2, "active");
+        setTimeout(guard(() => {
+          mark(2, "done");
+          mark(3, "active");
+          setTimeout(guard(() => {
+            mark(3, "done");
+            st.connected = true;
+            st.snapshotOnly = false;
+            setTimeout(guard(() => {
+              closeSheet(el.connSheet);
+              enterDrive();
+            }), 260);
+          }), 340);
+        }), 420);
+      }), 300);
+    }), 280);
+  }
+
+  function enterDrive(){
+    showScreen("drive");
+    setChannel("ok", "channel ok");
+    el.vOffline.hidden = true;
+    el.vMode.style.opacity = 1;
+    renderCamera();
+    startVideo();
+    startHealth();
+    renderHealth();
+    syncControls();
+    updateStandBtn();
+    updateModePill();
+    if (!st.isInit){
+      setBanner("已连接，但机器人还没站起来 · 按「站起来」后摇杆才生效", false);
+    }
+  }
+
+  function updateModePill(){
+    const name = st.isInit ? (st.mode === "roller" ? "roller" : "walk") : "idle";
+    $("#pillMode").innerHTML = `mode <b>${name}</b>`;
+  }
+
+  function enterSnapshotMode(){
+    closeSheet(el.connSheet);
+    st.connected = false;
+    st.snapshotOnly = true;
+    showScreen("drive");
+    setChannel("warn", "snapshot 1 fps");
+    el.vOffline.hidden = true;
+    el.vMode.textContent = "快照";
+    el.vMode.classList.add("accent");
+    el.vCenter.hidden = true;
+    renderHealth();
+    syncControls();
+    startVideo();
+    setBanner("只能看：<b>8080 /frame</b> 快照 1 fps，控制需要 8443", false);
+  }
+
+  function disconnect(reason, sub){
+    st.connected = false;
+    st.snapshotOnly = false;
+    st.intent = { vx:0, vy:0, vyaw:0 };
+    st.applied = { vx:0, vy:0, vyaw:0 };
+    moveStick.reset(); turnStick.reset();
+    setChannel("bad", "link down");
+    el.vOffline.hidden = false;
+    el.offTitle.textContent = reason;
+    el.offSub.textContent = sub;
+    setBanner(null);
+    syncControls();
+    stopVideo();
+    stopHealth();
+    el.vFps.textContent = "—";
+    el.vRtt.textContent = "—";
+  }
+
+  /* ---------------- 事件绑定 ---------------- */
+  // 选机器人
+  $$(".robot-item").forEach(item => {
+    item.addEventListener("click", () => connectTo(item.dataset.robot, item.dataset.ip));
+  });
+
+  $("#manualAdd").addEventListener("click", () => toast("手动输入 IP：原型里直接用列表里的第三台（10.42.0.1）"));
+  $("#connClose").addEventListener("click", () => { connectRun++; closeSheet(el.connSheet); });
+  $("#connRetry").addEventListener("click", () => connectTo(st.robot, st.ip));
+  $("#connSnapshot").addEventListener("click", enterSnapshotMode);
+
+  $("#backBtn").addEventListener("click", () => {
+    stopVideo(); stopHealth();
+    setChannel("ok", "channel ok");
+    el.vOffline.hidden = true;
+    showScreen("discover");
+    toast("已断开（返回列表）");
+  });
+
+  el.stopBtn.addEventListener("click", () => {
+    st.intent = { vx:0, vy:0, vyaw:0 };
+    moveStick.reset(); turnStick.reset();
+    toast("robot.stop · 已发零速");
+    setChannel("ok", "channel ok");
+  });
+
+  $$("[data-open]").forEach(b => {
+    b.addEventListener("click", () => {
+      const which = b.dataset.open;
+      if (which === "health"){ renderHealth(); openSheet(el.healthSheet); }
+      if (which === "settings") openSheet(el.settingsSheet);
+    });
+  });
+  $$("[data-close]").forEach(b => {
+    b.addEventListener("click", () => closeSheet($("#sheet-" + b.dataset.close)));
+  });
+  $$(".sheet").forEach(sh => {
+    sh.addEventListener("click", e => { if (e.target === sh) closeSheet(sh); });
+  });
+
+  el.skillsBtn.addEventListener("click", () => openSheet(el.skillsSheet));
+  $$(".skill").forEach(b => {
+    b.addEventListener("click", () => {
+      const name = b.dataset.skill;
+      if (name === "__sound"){ toast("robot.sound · quack"); return; }
+      if (!st.isInit){ toast("robot.do — not home yet", true); return; }
+      if (name === "walk"){ st.mode = "walk"; $("#pillMode").innerHTML = "mode <b>walk</b>"; toast("robot.do walk · 策略接管"); return; }
+      toast(`robot.do ${name} · accepted`);
+    });
+  });
+
+  function updateStandBtn(){
+    el.standBtn.textContent = st.isInit ? "🧎 放下" : "🧍 站起来";
+  }
+  el.standBtn.addEventListener("click", () => {
+    if (!st.isInit){
+      st.isInit = true;
+      st.mode = "walk";
+      updateModePill();
+      updateStandBtn();
+      setBanner(null);
+      toast("robot.init · 已站稳（摇杆生效）");
+    } else {
+      st.isInit = false;
+      st.mode = "idle";
+      updateModePill();
+      updateStandBtn();
+      st.intent = { vx:0, vy:0, vyaw:0 };
+      moveStick.reset(); turnStick.reset();
+      toast("robot.relax · 已卸力");
+    }
+    renderHealth();
+  });
+
+  // 设置页开关
+  $$("[data-switch]").forEach(sw => {
+    sw.addEventListener("click", () => sw.classList.toggle("on"));
+  });
+
+  /* ---------------- 开发面板 ---------------- */
+  $$("[data-device]").forEach(b => {
+    b.addEventListener("click", () => {
+      $$("[data-device]").forEach(x => x.classList.remove("on"));
+      b.classList.add("on");
+      el.device.classList.toggle("harmony", b.dataset.device === "harmony");
+    });
+  });
+
+  $("#rotateBtn").addEventListener("click", () => {
+    el.device.classList.toggle("landscape");
+    setTimeout(renderPins, 340);
+  });
+  $("#annotBtn").addEventListener("click", () => {
+    ann.on = !ann.on;
+    $("#annotBtn").classList.toggle("on", ann.on);
+    $("#annBox").hidden = !ann.on;
+    if (ann.on) buildLegend();
+    renderPins();
+  });
+  $("#resetBtn").addEventListener("click", () => {
+    location.reload();
+  });
+
+  /* ---------------- 协议标注（独立浮层，保证不打扰布局） ---------------- */
+  const ann = { on:false };
+  const annLayer = $("#annLayer");
+
+  function collectTargets(){ return $$("[data-label]", el.app); }
+
+  function buildLegend(){
+    const list = $("#annList");
+    list.textContent = "";
+    collectTargets().forEach((node, i) => {
+      node.dataset.annNum = String(i + 1);
+      const li = document.createElement("li");
+      const b = document.createElement("b");
+      b.textContent = String(i + 1);
+      const span = document.createElement("span");
+      span.textContent = node.dataset.label;
+      li.append(b, span);
+      list.appendChild(li);
+    });
+  }
+
+  function renderPins(){
+    annLayer.textContent = "";
+    if (!ann.on) return;
+    const appRect = el.app.getBoundingClientRect();
+    if (!appRect.width) return;
+    const scale = appRect.width / el.app.offsetWidth;
+    collectTargets().forEach(node => {
+      if (!node.dataset.annNum) return;
+      if (node.closest("[hidden]")) return;
+      const r = node.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4) return;
+      const pin = document.createElement("div");
+      pin.className = "ann-pin";
+      pin.textContent = node.dataset.annNum;
+      pin.style.left = ((r.left - appRect.left) / scale + 5) + "px";
+      pin.style.top  = ((r.top  - appRect.top ) / scale + 5) + "px";
+      annLayer.appendChild(pin);
+    });
+  }
+
+  window.addEventListener("resize", () => { if (ann.on) renderPins(); });
+  setInterval(() => { if (ann.on) renderPins(); }, 700);
+
+  $$("[data-scenario]").forEach(b => {
+    b.addEventListener("click", () => {
+      $$("[data-scenario]").forEach(x => x.classList.remove("on"));
+      b.classList.add("on");
+      const s = b.dataset.scenario;
+
+      sim.signaling = s !== "nosignal";
+      sim.camera    = s === "camera";
+      sim.servos    = s !== "servos";
+      sim.link      = s !== "drop";
+      st.isInit     = false;
+      st.batt = 64; st.volts = 7.62;
+
+      stopVideo(); stopHealth(); closeAllSheets();
+      st.connected = false; st.snapshotOnly = false;
+      st.intent = { vx:0, vy:0, vyaw:0 };
+      st.applied = { vx:0, vy:0, vyaw:0 };
+      moveStick.reset(); turnStick.reset();
+      showScreen("discover");
+      renderHealth();
+
+      if (s === "drop"){
+        // 先正常连上，再掉线，演示 deadman
+        connectTo("duck-3f2a", "192.168.3.119");
+        setTimeout(() => {
+          st.isInit = true; updateStandBtn(); st.mode = "walk";
+          $("#pillMode").innerHTML = "mode <b>walk</b>";
+          setBanner(null);
+          setTimeout(() => {
+            disconnect("链路断开 · 机器人已自行停止", "deadman 500 ms 生效（机器人侧保证）");
+            // 3 秒后自动重连
+            let n = 3;
+            const t = setInterval(() => {
+              n--;
+              if (n <= 0){
+                clearInterval(t);
+                connectTo("duck-3f2a", "192.168.3.119");
+              } else {
+                el.offSub.textContent = `deadman 已生效；${n} s 后自动重连 …`;
+              }
+            }, 600);
+          }, 2500);
+        }, 1600);
+      } else {
+        connectTo("duck-3f2a", "192.168.3.119");
+      }
+    });
+  });
+
+  /* ---------------- 时钟 ---------------- */
+  function clock(){
+    const d = new Date();
+    $("#clock").textContent = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+  clock(); setInterval(clock, 30000);
+
+  renderHealth();
+})();
+</script>
+</body>
+</html>
