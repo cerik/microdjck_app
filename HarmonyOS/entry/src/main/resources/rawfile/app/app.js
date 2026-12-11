@@ -856,6 +856,7 @@
     { re: /roll|flip|tumble|somersault|roulade/i, icon: 'i-roll', label: '翻滚' },
     { re: /wave|wag|nod|shake|hello|hand|^(hi|hey)$/i, icon: 'i-wave', label: '招手' },
     { re: /dance|sing|sound|quack|^(yes|no)$|sad|happy|angry|love|cute/i, icon: 'i-note', label: '' },
+    { re: /stand|hold/i, icon: 'i-power', label: '站住' },
   ];
 
   function skillLook(name) {

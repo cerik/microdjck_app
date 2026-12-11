@@ -141,6 +141,29 @@ hdc shell "atm perm -g -i <tokenId> -p ohos.permission.ACCESS_BLUETOOTH"
 自测入口：`DuckDiag.palette([...])` 用假列表渲染浮层（验布局与图标，不碰机器人），
 `DuckDiag.runUi('roulade', 3)` 只画执行态（验进度条与摇杆锁定，**不发** `robot.do`）。
 
+**技能从哪来**（`robot.skills` 是策略集的反映，不是常量）：
+
+| 来源 | 怎么进表 |
+|---|---|
+| 官方策略集的 `manifest.json` | 集里声明了哪些一次性策略，`builtin_skills()` 就造出哪几个（路径在 `/opt/robot/policies/current/`） |
+| `[policy] roulade/kick_left/…` 槽位 | 覆盖或关掉上面的默认值，`none` 是「这台机器人没有它」 |
+| `[[policy.skill]]` | 自己加的一条：`name` + `path` + `duration`（新名字必须给时长） |
+| daemon 自带 | `ground_pick`（要 `ground_pick` 槽位有网）、`sit_toggle`（要 `sitstand` 槽位有网） |
+| 情绪 | **不在 `robot.skills` 里**，只在 `robot.subscribe` 的 `skills` 尾部；`robot.do` 认它们 |
+
+板上加一条、删一条（不重启 daemon，`robot.setSkill` 写配置后请求一次 Reload）：
+
+```bash
+sudo robotctl policy add hold_stand /opt/robot/policies/current/velstand.onnx --hold 2
+sudo robotctl policy remove hold_stand
+sudo robotctl robot do hold_stand        # 需要 enabled 且 homed，否则回拒绝原因
+```
+
+**没有技能网络时怎么验链路**：公开的一次性策略（`roulade`、`ball_kick_*`）要从 Hub 取，
+板子没有外网就取不到。此时可以把**同一个 `velstand.onnx` 挂成一个技能**（零指令 = 原地站住），
+名字取得诚实一点（`hold_stand`），它照样走完「列表 → 确认 → `robot.do` → 执行态 → 自动解锁」。
+换真技能时把这条删掉即可。
+
 ## 5. 构建与工具
 
 ```powershell
