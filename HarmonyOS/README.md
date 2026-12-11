@@ -17,7 +17,7 @@ ArkWeb 7.0.0.111）上 `RTCPeerConnection` 能连机器人 `8443`，**H.264 视�
 |---|---|---|---|
 | 01 | 发现 · 我的机器人 | BLE 广播 + 手动 IP | 可用（广播里直接读 IPv4） |
 | 02 | 首启 · BLE 配网 | 仅 BLE | **只到「找到机器人」**，见下面的已知问题 |
-| 03 | 驾驶 · 横屏 | WebRTC 8443 | 可用（H.264 + 10 Hz `robot.move` + STOP） |
+| 03 | 驾驶 · 横屏 | WebRTC 8443 | 可用（H.264 + 10 Hz `robot.move` + 站起来/开始驱动/放松 + STOP） |
 | 04 | 健康 | WebRTC | 可用（15 关节、电池、温度、控制环、IMU） |
 | 05 | 技能 / 策略槽位 | WebRTC | 可用（`robot.skills`、`robot.policies` 只读） |
 | 06 | 设置 | WebRTC | 可用（SSID/信号、真实版本号、诊断、日志、重启） |
@@ -115,8 +115,20 @@ ArkWeb（26.0.0）上不把返回值包成 Promise——实测 `typeof DuckNativ
 
 驾驶约定与网页控制台一致：按住摇杆 10 Hz 发 `robot.move`（`tell` 语义，不等回包），
 抬手立刻补一次零速，STOP 发零速 + `robot.stop`；机器人自己还有 500 ms deadman。
-`robot.policies.homed === false` 时摇杆直接禁用并显示
-`robot.move 会被拒绝（not home yet）`——不让人推了再吃一个错误。
+
+**「站起来」只是手柄 Start 键的前一半**。`robot.move` 是无条件接受的 intent，所以
+`enabled=false` 时它照样回 `accepted: true`，机器人却一步不走——这正是「推了没反应」的来源。
+驾驶页因此按 `robot.policies` 的三态显示：
+
+| `homed` / `enabled` | 顶栏按钮 | 摇杆 | 横幅 |
+|---|---|---|---|
+| 未站稳 | 站起来（`robot.init`） | 禁用 | `还没站稳：robot.move 会被拒绝（not home yet）` |
+| 站稳、未驱动 | 开始驱动（`robot.enable {toggle:true}`） | 禁用 | `策略未启动：robot.move 会被接受却不会动` |
+| 站稳、驱动中 | 停止驱动（绿色，再按即停） | 可用 | — |
+
+`robot.enable` 一律用 `toggle: true`（附带 `on` 字段——它是必填，缺了会回
+`missing field 'on'`），因为客户端自己记一份 on/off 会在 `robot.relax`、关机、任一端重启后漂移。
+⚠️ 按钮（`robot.relax`，切断力矩、机器人软倒）带确认弹层，放在 STOP 左边。
 
 `window.DuckDiag` 是留给现场排查的只读入口（`state()` / `raw(method)` / `trail()` / `bleScan()`），
 不提供任何发命令的捷径。

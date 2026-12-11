@@ -303,6 +303,13 @@ input:focus { border-color: rgba(255, 197, 61, .45); }
 .dactions { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); display: flex; gap: 7px; z-index: 21; }
 .dact { height: 34px; padding: 0 11px; border-radius: 11px; background: rgba(16, 21, 27, .72); border: 1px solid rgba(255, 255, 255, .14); color: #EAF0F6; display: flex; align-items: center; gap: 6px; font-family: inherit; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .dact .ic { width: 14px; height: 14px; color: #FFD873; }
+/* 策略正在驱动：和「未驱动」要一眼分得开，否则点了没反应会以为坏了 */
+.dact.on { background: rgba(61, 220, 132, .16); border-color: rgba(61, 220, 132, .42); color: #B8F5CF; }
+.dact.on .ic { color: #8EF0B6; }
+.dact.danger { padding: 0 9px; border-color: rgba(255, 95, 87, .30); }
+.dact.danger .ic { color: #FF9D97; }
+.dact:disabled { opacity: .38; }
+.dact[hidden] { display: none; }
 .dright { display: flex; align-items: center; gap: 7px; flex: 0 0 auto; }
 .stopbtn { height: 34px; padding: 0 13px; border-radius: 11px; border: 1px solid rgba(255, 255, 255, .18); display: flex; align-items: center; gap: 6px; font-family: inherit; font-size: 11px; font-weight: 800; letter-spacing: .06em; color: #fff; background: linear-gradient(180deg, #FF6B63 0%, #E0453D 100%); box-shadow: 0 8px 20px rgba(224, 69, 61, .35), inset 0 1px 0 rgba(255, 255, 255, .25); }
 .stopbtn .ic { width: 13px; height: 13px; }

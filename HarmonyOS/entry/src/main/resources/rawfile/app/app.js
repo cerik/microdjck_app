@@ -63,6 +63,7 @@
     if (view === 'drive') startIntentLoop();
     else stopIntentLoop();
 
+    if (view === 'drive') applyDriveLayout();
     if (view === 'health') renderHealth();
     if (view === 'skills') renderSkills();
     if (view === 'settings') renderSettings();
@@ -584,23 +585,56 @@
 
   function driveBlocked() {
     if (State.conn !== 'connected') return '控制通道未建立 · 摇杆已禁用';
+    const state = driveState();
+    if (state === 'unhomed') return '还没站稳：robot.move 会被拒绝（not home yet）';
+    if (state === 'idle') return '策略未启动：robot.move 会被接受却不会动 · 按「开始驱动」';
     if (State.modeError) return State.modeError;
     return null;
+  }
+
+  /**
+   * 机器人自己说的三态。`robot.policies` 是唯一同时给出 `homed` 和 `enabled` 的调用，
+   * 而 `robot.move` 是**无条件接受**的 intent —— 所以「能推」和「会动」是两件事：
+   * 站稳了但策略没在驱动时，`robot.move` 照样回 accepted:true，机器人却纹丝不动。
+   * 这就是必须把 `enabled` 摆到界面上的原因，不能让人推了半天以为坏了。
+   */
+  function driveState() {
+    const pol = State.policies;
+    if (!pol || State.conn !== 'connected') return 'unknown';
+    if (!pol.homed) return 'unhomed';
+    return pol.enabled ? 'driving' : 'idle';
+  }
+
+  function renderDriveActions() {
+    const state = driveState();
+    const home = $('#btnHome');
+    const enable = $('#btnEnable');
+    const relax = $('#btnRelax');
+    if (!home || !enable || !relax) return;
+
+    const connected = State.conn === 'connected';
+    // 站起来只在没站稳时出现；站稳之后这个位置换成「开始驱动」（手柄 Start 的两半）
+    home.hidden = state === 'driving' || state === 'idle';
+    home.disabled = !connected;
+
+    enable.hidden = state === 'unhomed';
+    enable.disabled = !connected || state === 'unknown';
+    enable.classList.toggle('on', state === 'driving');
+    enable.innerHTML = state === 'driving'
+      ? '<svg class="ic"><use href="#i-stop"/></svg>停止驱动'
+      : '<svg class="ic"><use href="#i-play"/></svg>开始驱动';
+
+    relax.disabled = !connected;
+    relax.title = '放松关节 · robot.relax（机器人会软倒）';
   }
 
   function startIntentLoop() {
     if (intentTimer) return;
     intentTimer = setInterval(() => {
       if (State.view !== 'drive') return;
-      const blocked = driveBlocked();
+      // 被挡住时什么都不发：横幅由 applyDriveLayout 统一维护，这里不重复画，免得两处文案打架
+      if (driveBlocked()) return;
       const active = (padMove && padMove.active) || (!State.settings.single && padTurn && padTurn.active);
-      if (blocked) {
-        if (!window.__blockedShown) {
-          showDriveBanner('控制通道不可用', blocked);
-          window.__blockedShown = true;
-        }
-        return;
-      }
       if (!active) return; // 松手后由 up() 发一次零速，这里不再重复
       const t = computeTwist();
       link.tell('robot.move', { vx: t.vx, vy: t.vy, vyaw: t.vyaw });
@@ -636,6 +670,67 @@
   function hideDriveBanner() {
     $('#driveBanner').classList.remove('on');
     window.__blockedShown = false;
+  }
+
+  /** `robot.init`：通电并回到站立姿态。之后策略仍未驱动，要走还得 `robot.enable`。 */
+  async function standUp() {
+    if (!link || State.conn !== 'connected') { toast('未连接'); return; }
+    stopNow('站起来前先清零');
+    const out = await link.call('robot.init', {}, 25000);
+    if (!out.ok) {
+      toast('robot.init 失败：' + rpcErrorText(out.error));
+      return;
+    }
+    toast(out.result && out.result.accepted === false
+      ? 'robot.init 被拒绝：' + (out.result.reason || '未给原因')
+      : '已站起来 · 接着按「开始驱动」');
+    await pollOnce();
+    renderDriveActions();
+  }
+
+  /**
+   * `robot.enable {toggle: true}` —— 手柄的 Start 键。
+   *
+   * 用 toggle 而不是自己算 `on: !enabled`：机器人拥有这个状态，客户端自己记一份会在
+   * `robot.relax`、关机流程、任一端重启之后漂移，于是这一按就变成「按了没反应的那一次」。
+   */
+  async function toggleEnable() {
+    if (!link || State.conn !== 'connected') { toast('未连接'); return; }
+    if (driveState() === 'unhomed') { toast('先按「站起来」'); return; }
+    stopNow('切换驱动前先清零');
+    // `on` 是必填字段（`EnableParams` 没有 `#[serde(default)]`，且 `deny_unknown_fields`）：
+    // 只发 `{toggle:true}` 会被判 `missing field on`。开着 toggle 时 `on` 被忽略，
+    // 但必须带上，所以这里填「取反后的期望值」，读起来也是对的。
+    const wantOn = !(State.policies && State.policies.enabled);
+    const out = await link.call('robot.enable', { on: wantOn, toggle: true }, 15000);
+    if (!out.ok) {
+      toast('robot.enable 失败：' + rpcErrorText(out.error));
+      return;
+    }
+    const result = out.result || {};
+    if (result.accepted === false) {
+      // 拒绝是正常结果而不是错误：安全逻辑可能拒绝在倒下的机器人上启动策略
+      infoSheet('robot.enable 被拒绝', '机器人给了原因',
+        '<div class="errbox"><b>' + escapeHtml(result.reason || '未给原因') + '</b>' +
+        '<p>这是机器人自己的判断，没有翻译。</p></div>',
+        [{ label: '知道了', kind: 'primary' }]);
+      await pollOnce();
+      return;
+    }
+    await pollOnce();
+    const now = driveState();
+    toast(now === 'driving' ? '策略已启动 · 摇杆可以推了（机器人会动）' : '策略已停止 · 机器人回到站立姿态');
+    renderDriveActions();
+  }
+
+  /** `robot.relax`：切断力矩。机器人会软倒，所以调用点必须先确认。 */
+  async function relaxNow() {
+    if (!link || State.conn !== 'connected') { toast('未连接'); return; }
+    stopNow('放松前先清零');
+    const out = await link.call('robot.relax', {}, 15000);
+    toast(out.ok ? 'robot.relax 已下发 · 机器人会软倒' : 'robot.relax 失败：' + rpcErrorText(out.error));
+    await pollOnce();
+    renderDriveActions();
   }
 
   /* ── 04 健康 ──────────────────────────────────────────── */
@@ -864,6 +959,10 @@
     $('#setNet').textContent = State.conn === 'connected' ? 'Wi-Fi 已连接' : (State.conn === 'failed' ? '连接失败' : '未连接');
     $('#setNet').className = 'pill ' + (State.conn === 'connected' ? 'ok' : '');
     $('#setApi').textContent = 'API ' + (State.hello ? State.hello.api_version : '—');
+    const ds = driveState();
+    $('#setDrive').textContent = ds === 'driving' ? '驱动中'
+      : (ds === 'idle' ? '已站稳 · 未驱动' : (ds === 'unhomed' ? '未站稳' : '驱动 —'));
+    $('#setDrive').className = 'pill ' + (ds === 'driving' ? 'ok' : (ds === 'idle' ? 'warn' : ''));
     $('#setBat').textContent = h && h.percent !== null ? Math.round(h.percent) + '%' : '—';
     $('#setVolt').textContent = h && h.volts !== null ? fixed(h.volts, 2) + ' V' : '—';
     $('#rowWifiSub').textContent = State.net && State.net.ssid
@@ -1178,11 +1277,16 @@
       infoSheet('站起来 · robot.init', '机器人会通电并回到站立姿态',
         '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-alert"/></svg><div>' +
         '确认支撑面平稳、周围没有人和线。<b>没站稳时不能驾驶</b>。</div></div>',
-        [{ label: '确认站起来', kind: 'primary', run: async () => {
-          const out = await link.call('robot.init', {}, 20000);
-          toast(out.ok ? 'robot.init 已接受' : 'robot.init 失败：' + rpcErrorText(out.error));
-          pollOnce();
-        } }, { label: '取消' }]);
+        [{ label: '确认站起来', kind: 'primary', run: () => standUp() }, { label: '取消' }]);
+    };
+    // 手柄的 Start 键有两半：站起来（robot.init）+ 开始驱动（robot.enable）。
+    // 少了后一半，机器人会站着但一步不走，而且 robot.move 照样回 accepted —— 所以这一颗必须有。
+    $('#btnEnable').onclick = () => toggleEnable();
+    $('#btnRelax').onclick = () => {
+      infoSheet('放松关节 · robot.relax', '切断舵机力矩',
+        '<div class="banner bad" style="margin-top:0"><svg class="ic"><use href="#i-alert"/></svg><div>' +
+        '<b>机器人会立刻软倒。</b>要么有人在扶，要么它已经躺在地上。之后要先「站起来」才能再驾驶。</div></div>',
+        [{ label: '确认放松', kind: 'primary', run: () => relaxNow() }, { label: '取消' }]);
     };
     $('#btnSkills').onclick = () => { show('skills'); loadSkills(); };
     $('#btnHealthRefresh').onclick = () => { pollOnce(); toast('已刷新'); };
@@ -1280,17 +1384,25 @@
     const turnWrap = $('#padTurn').parentElement;
     turnWrap.style.display = single ? 'none' : 'flex';
     $('#vbadge').style.display = State.settings.stats ? 'flex' : 'none';
-    const homed = !State.policies || State.policies.homed !== false;
-    const blocked = State.conn !== 'connected' || !homed;
+    const state = driveState();
+    // 只有「站稳 + 策略在驱动」才放开摇杆：其余情况推了也不会动，锁住并说清原因
+    const blocked = State.conn !== 'connected' || state === 'unhomed' || state === 'idle';
     $('#padMove').classList.toggle('disabled', blocked);
     $('#padTurn').classList.toggle('disabled', blocked);
+    renderDriveActions();
     if (State.conn !== 'connected') {
       if (State.conn === 'degraded') showDriveBanner('snapshot 1 fps', '控制需要 8443 · 摇杆已禁用');
       return;
     }
-    if (!homed) {
+    if (state === 'unhomed') {
       // ui-spec §3.1 的原文：不翻译，直接说清会怎么被拒
       showDriveBanner('还没站稳', '还没站稳：robot.move 会被拒绝（not home yet）· 先按「站起来」');
+    } else if (state === 'idle') {
+      // robot.move 回 accepted 却不产生运动 —— 必须说出来，否则就是「点了没反应」
+      showDriveBanner('已站稳，但策略没在驱动',
+        '机器人站稳了，但策略未启动：robot.move 会被接受却不会动 · 按「开始驱动」');
+    } else if (state === 'unknown') {
+      showDriveBanner('驾驶状态未知', '还没读到 robot.policies · 先看「连接诊断」里的原始回复');
     } else if (!State.lastError) {
       hideDriveBanner();
     }
@@ -1337,5 +1449,10 @@
     trail: () => State.trail.join('\n'),
     bleState: () => ble.state(),
     bleScan: (ms) => ble.scan(ms === undefined ? 6000 : ms),
+    // 供自测：不动机器人就能把「未站稳 / 未驱动」这两种界面状态重画一次
+    layout: () => applyDriveLayout(),
+    // 现场排查时重放一条 RPC（带参数）。和 App 走的是同一个 link.call，没有额外权限。
+    rawCall: (method, params) => (link ? link.call(method, params || {}, 8000)
+      : Promise.resolve({ ok: false, error: '未连接' })),
   };
 })();
