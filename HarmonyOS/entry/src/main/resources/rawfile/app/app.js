@@ -1,0 +1,1341 @@
+/* Microduck · 界面与状态
+ *
+ * 七块屏与 `mockups/README.md` 的编号一一对应：01 发现 / 02 配网 / 03 驾驶(横屏) /
+ * 04 健康 / 05 技能 / 06 设置 / 07 连接失败。状态名沿用 `Common/docs/design.md` §4。
+ *
+ * 驾驶相关只做三件事：按住摇杆 10 Hz 发 `robot.move`、抬手立刻发零速、STOP 发零速 +
+ * `robot.stop`。机器人自己还有 500 ms deadman，这里是第一道。
+ */
+
+(() => {
+  'use strict';
+
+  const $ = (sel) => document.querySelector(sel);
+  const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+  const MAX_V = 0.25; // m/s，与 Android 版一致
+  const MAX_W = 1.2; // rad/s
+  const INTENT_MS = 100;
+
+  const State = {
+    view: 'discover',
+    robot: null,
+    conn: 'idle',
+    hello: null,
+    info: null,
+    mode: null,
+    health: null,
+    healthAt: 0,
+    net: null,
+    video: null,
+    skills: null,
+    ble: { phase: 'idle', device: null, authed: false, networks: [], selected: null, message: '', error: '' },
+    settings: Store.read('settings', { single: false, stats: true }),
+    last: Store.read('last', null),
+    trail: [],
+    twist: { vx: 0, vy: 0, vyaw: 0 },
+  };
+
+  let link = null;
+  let snapshot = null;
+  let healthTimer = null;
+  let statsTimer = null;
+  let intentTimer = null;
+  const ble = new Ble();
+
+  /* ── 视图切换 ─────────────────────────────────────────── */
+
+  const TAB_OF = { discover: 'discover', health: 'health', skills: 'skills', settings: 'settings' };
+  const TABBED = { discover: 1, health: 1, skills: 1, settings: 1 };
+
+  function show(view) {
+    State.view = view;
+    document.body.dataset.view = view;
+    document.body.classList.toggle('has-tab', !!TABBED[view]);
+    $$('.page').forEach((p) => p.classList.toggle('on', p.id === 'page-' + view));
+    $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === TAB_OF[view]));
+
+    const landscape = view === 'drive';
+    if (hasNative()) {
+      nativeCall('setOrientation', landscape ? 'landscape' : 'portrait').catch(() => {});
+      nativeCall('setKeepScreenOn', true).catch(() => {});
+    }
+    if (view === 'drive') startIntentLoop();
+    else stopIntentLoop();
+
+    if (view === 'health') renderHealth();
+    if (view === 'skills') renderSkills();
+    if (view === 'settings') renderSettings();
+    if (view === 'discover') renderDiscover();
+  }
+
+  /* ── toast ────────────────────────────────────────────── */
+
+  let toastTimer = null;
+  function toast(text) {
+    const el = $('#toast');
+    el.textContent = text;
+    el.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('on'), 2200);
+  }
+
+  /* ── 弹层 ─────────────────────────────────────────────── */
+
+  function openSheet(id) { $('#' + id).classList.add('on'); }
+  function closeSheet(id) { $('#' + id).classList.remove('on'); }
+
+  function infoSheet(title, sub, bodyHtml, buttons) {
+    $('#infoTitle').textContent = title;
+    $('#infoSub').textContent = sub || '';
+    $('#infoBody').innerHTML = bodyHtml;
+    const box = $('#infoBtns');
+    box.innerHTML = '';
+    (buttons || []).forEach((b) => {
+      const el = document.createElement('button');
+      el.className = 'btn ' + (b.kind || 'ghost');
+      el.textContent = b.label;
+      el.onclick = () => { closeSheet('infoSheet'); if (b.run) b.run(); };
+      box.appendChild(el);
+    });
+    openSheet('infoSheet');
+  }
+
+  /* ── 01 发现 ──────────────────────────────────────────── */
+
+  function robotName() {
+    if (State.info && State.info.name) return State.info.name;
+    if (State.robot && State.robot.name) return State.robot.name;
+    return 'Microduck';
+  }
+
+  function renderDiscover() {
+    const last = State.last;
+    const card = $('#lastCard');
+    if (!last) {
+      card.innerHTML = '<div class="card empty">还没有连接过机器人。<br>开机的机器人会用蓝牙广播自己的 IPv4，扫描到就能直接连。</div>';
+      $('#lastSeen').textContent = '—';
+    } else {
+      const health = State.health;
+      const bat = health && health.percent !== null ? Math.round(health.percent) + '%' : '—';
+      const volts = health && health.volts !== null ? fixed(health.volts, 2) + ' V' : '—';
+      const api = State.hello ? State.hello.api_version : (last.api || null);
+      const fw = State.hello ? (State.hello.daemon_version || '—') : (last.fw || '—');
+      const online = State.conn === 'connected';
+      card.innerHTML =
+        '<div class="card hero-card">' +
+          '<div class="hero-top">' +
+            '<div class="avatar"><svg><use href="#i-duck"/></svg></div>' +
+            '<div class="hero-meta">' +
+              '<div class="nm">' + escapeHtml(last.name || 'Microduck') +
+                (online ? '<span class="tag green">已连接</span>' : '<span class="tag grey">' + (State.conn === 'failed' ? '上次失败' : '未连接') + '</span>') +
+              '</div>' +
+              '<div class="ad mono">' + escapeHtml(last.host) + '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="hero-stats">' +
+            '<div><span>电量</span><b>' + bat + '</b><div class="bar"><i style="width:' + (health && health.percent !== null ? clamp(health.percent, 0, 100) : 0) + '%"></i></div></div>' +
+            '<div><span>电压</span><b>' + volts + '</b><small>' + (State.mode || '—') + '</small></div>' +
+            '<div><span>固件</span><b>' + escapeHtml(String(fw)) + '</b><small>API ' + (api === null || api === undefined ? '—' : api) + '</small></div>' +
+          '</div>' +
+          '<button class="btn primary hero-btn" id="btnConnect">' +
+            '<svg class="ic"><use href="#i-joy"/></svg>' + (online ? '继续驾驶' : '连接并驾驶') +
+            '<svg class="ic" style="margin-left:auto"><use href="#i-arrow"/></svg>' +
+          '</button>' +
+        '</div>';
+      $('#lastSeen').textContent = agoText(last.seenAt);
+      const btn = $('#btnConnect');
+      if (btn) {
+        btn.onclick = () => {
+          if (State.conn === 'connected') { show('drive'); }
+          else connectTo(last.host, last.name);
+        };
+      }
+    }
+    $('#footApp').textContent = appVersionText();
+    $('#footRobot').textContent = State.hello
+      ? '机器人 ' + (State.hello.daemon_version || '?') + ' · API ' + State.hello.api_version
+      : '机器人 —';
+    renderNear();
+  }
+
+  function escapeHtml(s) {
+    return String(s === undefined || s === null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  let nearHits = [];
+  let allHits = [];
+  let nearBusy = false;
+
+  function duckOnly(hits) {
+    const byKey = new Map();
+    (hits || []).forEach((hit) => {
+      if (!hit.duck) return;
+      const key = (hit.name || '') + '|' + (hit.ip || '') || hit.id;
+      const known = byKey.get(key);
+      if (!known || hit.rssi > known.rssi || (hit.extended && !known.extended)) byKey.set(key, hit);
+    });
+    return Array.from(byKey.values());
+  }
+
+  async function scanNear(silent) {
+    if (nearBusy) return;
+    nearBusy = true;
+    const line = $('#scanLine');
+    const text = $('#scanText');
+    $('#btnRescan').disabled = true;
+
+    if (!hasNative()) {
+      line.classList.add('off');
+      text.textContent = '当前不是鸿蒙容器：蓝牙不可用，请用下面的手动 IP';
+      nearBusy = false;
+      $('#btnRescan').disabled = false;
+      renderNear();
+      return;
+    }
+    const st = await ble.state();
+    $('#brandSub').textContent = st.on ? '蓝牙已开启 · ' + (State.last ? '1 台已连接过' : '尚未连接') : '蓝牙未开启';
+    if (!st.on) {
+      line.classList.add('off');
+      text.textContent = '蓝牙未开启 · 到系统设置里打开蓝牙后重新扫描';
+      nearBusy = false;
+      $('#btnRescan').disabled = false;
+      renderNear();
+      return;
+    }
+    line.classList.remove('off');
+    text.textContent = '正在扫描附近 · BLE 广播读取 IPv4';
+    try {
+      allHits = await ble.scan(6000);
+      nearHits = duckOnly(allHits);
+    } catch (e) {
+      allHits = [];
+      nearHits = [];
+      text.textContent = '扫描失败：' + errorText(e);
+    }
+    nearBusy = false;
+    $('#btnRescan').disabled = false;
+    if (nearHits.length === 0) {
+      text.textContent = allHits.length
+        ? '扫到 ' + allHits.length + ' 台广播，其中没有 Microduck · 机器人开机后每 5 秒广播一次'
+        : '没有扫到任何广播 · 机器人开机后每 5 秒广播一次，可再扫一次';
+    } else {
+      text.textContent = '扫描完成 · 找到 ' + nearHits.length + ' 台 Microduck（含未联网）';
+    }
+    renderNear();
+    $('#brandSub').textContent = '蓝牙已开启 · 扫描到 ' + nearHits.length + ' 台';
+  }
+
+  function renderNear() {
+    const list = $('#nearList');
+    $('#nearCount').textContent = nearHits.length ? nearHits.length + ' 台 · 按信号排序' : '—';
+    if (!nearHits.length) {
+      list.innerHTML = '<div class="card empty">' + (hasNative() ? '附近还没有广播' : '浏览器里没有蓝牙') + '</div>';
+      return;
+    }
+    const sorted = nearHits.slice().sort((a, b) => b.rssi - a.rssi);
+    list.innerHTML = sorted.map((hit, i) => {
+      const ip = hit.ip || '';
+      const online = ip && ip !== '0.0.0.0';
+      return '<button class="ritem" data-near="' + i + '">' +
+        '<div class="avatar sm"><svg><use href="#i-duck"/></svg></div>' +
+        '<div class="rmeta2">' +
+          '<div class="rn">' + escapeHtml(hit.name || 'Microduck') +
+            '<span class="tag ' + (online ? 'green' : 'grey') + '">' + (online ? 'Wi-Fi' : '未联网') + '</span></div>' +
+          '<div class="rs mono">' + escapeHtml(online ? ip : (ip === '0.0.0.0' ? '0.0.0.0 · 未拿到地址' : '广播里没有 IP 字段')) +
+            ' · ' + hit.rssi + ' dBm</div>' +
+        '</div>' +
+        '<span class="rstate ' + (online ? 'ok' : '') + '"><i></i>' + (online ? '在线' : '待配网') + '</span>' +
+        '<span class="rchev"><svg class="ic"><use href="#i-chev"/></svg></span>' +
+      '</button>';
+    }).join('');
+    Array.from(list.querySelectorAll('.ritem')).forEach((el) => {
+      el.onclick = () => {
+        const hit = sorted[Number(el.dataset.near)];
+        if (!hit) return;
+        if (hit.ip && hit.ip !== '0.0.0.0') {
+          const name = hit.name || 'Microduck';
+          connectTo(hit.ip, name);
+        } else {
+          openProvision(hit);
+        }
+      };
+    });
+  }
+
+  /* ── 连接 ─────────────────────────────────────────────── */
+
+  async function connectTo(host, name) {
+    if (!host) return;
+    if (link) { link.close(); link = null; }
+    stopPolling();
+    State.conn = 'signaling';
+    State.trail = [];
+    note('target ' + host + ':8443');
+    showFailSteps([{ state: 'done', label: '扫描并选中机器人', note: host },
+      { state: 'active', label: '信令端口 8443', note: '连接中' },
+      { state: 'idle', label: 'SDP / ICE 协商', note: '等待' },
+      { state: 'idle', label: '控制通道 datachannel', note: '等待' }]);
+
+    const next = new Link(host, {
+      onLog: (m) => note(m),
+      onState: (state, detail) => onLinkState(host, name, state, detail),
+    });
+    link = next;
+    try {
+      await next.open($('#cam'));
+      await handshake(host, name);
+    } catch (e) {
+      onLinkFailed(host, e);
+    }
+  }
+
+  function note(line) {
+    State.trail.push(nowClock() + ' ' + line);
+    if (State.trail.length > 60) State.trail.shift();
+  }
+
+  function onLinkState(host, name, state, detail) {
+    note('state ' + state + (detail ? ' · ' + detail : ''));
+    if (state === 'signaling') {
+      showFailSteps([{ state: 'done', label: '扫描并选中机器人', note: host },
+        { state: 'active', label: '信令端口 8443', note: '握手' },
+        { state: 'idle', label: 'SDP / ICE 协商', note: '等待' },
+        { state: 'idle', label: '控制通道 datachannel', note: '等待' }]);
+    } else if (state === 'negotiating') {
+      showFailSteps([{ state: 'done', label: '扫描并选中机器人', note: host },
+        { state: 'done', label: '信令端口 8443', note: 'ok' },
+        { state: 'active', label: 'SDP / ICE 协商', note: 'offer/answer' },
+        { state: 'idle', label: '控制通道 datachannel', note: '等待' }]);
+    } else if (state === 'transport-connected') {
+      showFailSteps([{ state: 'done', label: '扫描并选中机器人', note: host },
+        { state: 'done', label: '信令端口 8443', note: 'ok' },
+        { state: 'done', label: 'SDP / ICE 协商', note: 'connected' },
+        { state: 'active', label: '控制通道 datachannel', note: '打开中' }]);
+    } else if (state === 'connected') {
+      State.conn = 'connected';
+      showFailSteps([{ state: 'done', label: '扫描并选中机器人', note: host },
+        { state: 'done', label: '信令端口 8443', note: 'ok' },
+        { state: 'done', label: 'SDP / ICE 协商', note: 'connected' },
+        { state: 'done', label: '控制通道 datachannel', note: 'ok' }]);
+    } else if (state === 'disconnected' || state === 'channel-closed') {
+      State.conn = 'degraded';
+      note('链路断开：机器人已按 deadman 自停');
+      showDriveBanner('link down', '机器人已自行停止（deadman 500 ms）');
+      updateChannelPill();
+    } else if (state === 'failed') {
+      onLinkFailed(host, new Error(detail || '链路失败'));
+    }
+  }
+
+  async function handshake(host, name) {
+    const hello = await link.call('hello', { api_version: API_VERSION }, 6000);
+    if (hello.ok && hello.result) {
+      State.hello = hello.result;
+      note('hello api ' + hello.result.api_version + ' · ' + (hello.result.daemon_version || '?'));
+    } else {
+      State.hello = null;
+      note('hello 失败：' + rpcErrorText(hello.error));
+    }
+    const info = await link.call('system.info', {}, 6000);
+    if (info.ok) State.info = info.result;
+    else State.info = null;
+    const net = await link.call('net.status', {}, 6000);
+    if (net.ok) State.net = net.result;
+
+    State.robot = { host: host, name: (State.info && State.info.name) || name || 'Microduck' };
+    State.last = {
+      host: host,
+      name: State.robot.name,
+      serial: (State.info && State.info.serial) || null,
+      api: State.hello ? State.hello.api_version : null,
+      fw: State.hello ? State.hello.daemon_version : null,
+      seenAt: Date.now(),
+    };
+    Store.write('last', State.last);
+
+    closeSheet('failSheet');
+    updateChannelPill();
+    await pollOnce();
+    startPolling();
+    renderDiscover();
+    const firstRun = !State.last || !Store.read('seenDrive', false);
+    Store.write('seenDrive', true);
+    show('drive');
+    if (firstRun) toast('已连上。未站稳时摇杆会被拒绝，先按「站起来」');
+    else toast('已连接 ' + State.robot.name);
+  }
+
+  function onLinkFailed(host, err) {
+    const reason = errorText(err);
+    note('failed ' + reason);
+    State.conn = 'failed';
+    const refused = /8443/.test(reason) || /信令/.test(reason) || /WebSocket/.test(reason);
+    $('#failTitle').textContent = refused ? '控制通道未建立' : '连接失败';
+    $('#failWhere').textContent = (State.robot ? State.robot.name : 'Microduck') + ' · ' + host;
+    $('#failReason').textContent = reason;
+    $('#failExplain').innerHTML = refused
+      ? '8080 通只说明网页端口通；视频与控制通道在 8443。<span>机器人已自行停止（deadman 500 ms）。</span>'
+      : '机器人没能在规定时间内完成这一步。<span>链路断开时机器人会自行停止。</span>';
+    const steps = $('#failSteps');
+    const items = Array.from(steps.children);
+    let marked = false;
+    items.forEach((el) => {
+      const small = el.querySelector('small');
+      if (!marked && el.classList.contains('active')) {
+        el.className = 'cstep fail';
+        el.querySelector('i').textContent = '!';
+        if (small) small.textContent = reason.length > 22 ? reason.slice(0, 22) + '…' : reason;
+        marked = true;
+        return;
+      }
+      if (!marked) return;
+      el.className = 'cstep';
+      el.querySelector('i').textContent = '—';
+      if (small) small.textContent = '已跳过';
+    });
+    if (!marked) {
+      Array.from(steps.children).forEach((el) => {
+        el.className = 'cstep fail';
+        el.querySelector('i').textContent = '!';
+      });
+    }
+    openSheet('failSheet');
+    updateChannelPill();
+  }
+
+  function updateChannelPill() {
+    const pill = $('#channelPill');
+    const text = { connected: 'channel ok', degraded: 'link down', failed: 'link down' }[State.conn] || 'connecting';
+    pill.innerHTML = '<i class="dot"></i>' + text;
+    pill.className = 'pill ' + (State.conn === 'connected' ? 'ok' : (State.conn === 'failed' ? 'bad' : 'warn'));
+    $('#driveName').textContent = State.robot ? State.robot.name : '—';
+    $('#driveAddr').textContent = State.robot ? State.robot.host + ' · WebRTC 8443' : '—';
+  }
+
+  function showFailSteps(steps) {
+    $('#failSteps').innerHTML = steps.map((s) => {
+      const mark = s.state === 'done' ? '✓' : (s.state === 'fail' ? '!' : (s.state === 'active' ? '·' : '—'));
+      return '<div class="cstep ' + (s.state === 'idle' ? '' : s.state) + '"><i>' + mark + '</i><b>' +
+        escapeHtml(s.label) + '</b><small>' + escapeHtml(s.note || '') + '</small></div>';
+    }).join('');
+  }
+
+  /* ── 轮询 ─────────────────────────────────────────────── */
+
+  function startPolling() {
+    stopPolling();
+    healthTimer = setInterval(pollOnce, 2000);
+    statsTimer = setInterval(pollVideo, 1200);
+  }
+
+  function stopPolling() {
+    if (healthTimer) clearInterval(healthTimer);
+    if (statsTimer) clearInterval(statsTimer);
+    healthTimer = null;
+    statsTimer = null;
+  }
+
+  async function pollOnce() {
+    if (!link || State.conn !== 'connected') return;
+    const health = await link.call('robot.health', {}, 5000);
+    if (health.ok && health.result) {
+      State.health = parseHealth(health.result);
+      State.healthAt = Date.now();
+      State.lastError = null;
+    } else if (!health.ok) {
+      State.lastError = 'robot.health: ' + rpcErrorText(health.error);
+    }
+    // `robot.policies` 是唯一同时说清楚「站没站」和「什么模式」的调用（12 ms），
+    // 用它决定摇杆能不能推，比等 `robot.move` 被拒后再解释要好。
+    const policies = await link.call('robot.policies', {}, 5000);
+    if (policies.ok && policies.result) State.policies = policies.result;
+    const mode = await link.call('robot.mode', {}, 5000);
+    if (mode.ok && mode.result) State.mode = mode.result.mode || State.mode;
+    updateDrivePills();
+    applyDriveLayout();
+    if (State.view === 'health') renderHealth();
+    if (State.view === 'discover') renderDiscover();
+    if (State.view === 'settings') renderSettings();
+  }
+
+  async function pollVideo() {
+    if (!link || State.conn !== 'connected') return;
+    const stats = await link.videoStats();
+    if (!stats) return;
+    State.video = stats;
+    const el = $('#vbadge');
+    if (stats.decoded > 0) {
+      el.classList.remove('off');
+      el.innerHTML = '<i></i>' + (stats.width || '?') + '×' + (stats.height || '?') +
+        ' · ' + (stats.fps === null ? '—' : Math.round(stats.fps)) + ' fps · ' +
+        (stats.codec ? String(stats.codec).replace('video/', '') : '—') +
+        (stats.rtt === null ? '' : ' · ' + stats.rtt + ' ms');
+      $('#testPat').classList.remove('on');
+      $('#cam').style.opacity = '1';
+      if (!Store.read('statsShown', false) && State.settings.stats) Store.write('statsShown', true);
+      if (!State.settings.stats) { el.style.display = 'none'; } else { el.style.display = 'flex'; }
+    } else {
+      el.classList.add('off');
+      el.innerHTML = '<i></i>等待视频帧';
+      $('#testPat').classList.add('on');
+      $('#cam').style.opacity = '0';
+    }
+  }
+
+  function updateDrivePills() {
+    const h = State.health;
+    const busPill = $('#pillBus');
+    if (h && h.missingKnown) {
+      const online = jointsOnline(h);
+      busPill.innerHTML = '<svg class="ic"><use href="#i-pulse"/></svg>bus ' + online + '/15';
+      busPill.className = 'pill ' + (online === 15 ? 'ok' : 'warn');
+    } else {
+      busPill.innerHTML = '<svg class="ic"><use href="#i-pulse"/></svg>bus —';
+      busPill.className = 'pill';
+    }
+    $('#pillVolt').innerHTML = '<svg class="ic"><use href="#i-battery"/></svg>' +
+      (h && h.volts !== null ? fixed(h.volts, 2) + ' V' : '— V');
+    $('#pillTemp').innerHTML = '<svg class="ic"><use href="#i-temp"/></svg>' +
+      (h && h.cpuTempC !== null ? Math.round(h.cpuTempC) + '°C' : '—°C');
+    $('#pillRtt').innerHTML = '<i class="dot"></i>rtt ' +
+      (State.video && State.video.rtt !== null ? State.video.rtt + ' ms' : '—');
+    $('#pillRtt').className = 'pill';
+  }
+
+  /* ── 03 驾驶 ──────────────────────────────────────────── */
+
+  class Pad {
+    constructor(el, knob, onChange) {
+      this.el = el;
+      this.knob = knob;
+      this.onChange = onChange;
+      this.radius = 0;
+      this.active = false;
+      this.x = 0;
+      this.y = 0;
+      this.pointerId = null;
+      el.addEventListener('pointerdown', (ev) => this.down(ev));
+      el.addEventListener('pointermove', (ev) => this.move(ev));
+      el.addEventListener('pointerup', (ev) => this.up(ev));
+      el.addEventListener('pointercancel', (ev) => this.up(ev));
+      el.addEventListener('pointerleave', (ev) => this.up(ev));
+    }
+
+    measure() {
+      const rect = this.el.getBoundingClientRect();
+      this.radius = Math.min(rect.width, rect.height) * 0.3;
+      this.center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }
+
+    down(ev) {
+      if (this.el.classList.contains('disabled')) return;
+      this.measure();
+      this.active = true;
+      this.pointerId = ev.pointerId;
+      try { this.el.setPointerCapture(ev.pointerId); } catch (e) { /* 老引擎 */ }
+      this.track(ev);
+      ev.preventDefault();
+    }
+
+    move(ev) {
+      if (!this.active) return;
+      this.track(ev);
+      ev.preventDefault();
+    }
+
+    up(ev) {
+      if (!this.active) return;
+      this.active = false;
+      this.x = 0;
+      this.y = 0;
+      this.knob.style.transform = 'translate(0px, 0px)';
+      this.onChange(0, 0);
+      ev.preventDefault();
+    }
+
+    track(ev) {
+      const dx = ev.clientX - this.center.x;
+      const dy = ev.clientY - this.center.y;
+      const len = Math.sqrt(dx * dx + dy * dy) || 1;
+      const scale = len > this.radius ? this.radius / len : 1;
+      this.knob.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`;
+      this.x = clamp((dx * scale) / this.radius, -1, 1);
+      this.y = clamp((dy * scale) / this.radius, -1, 1);
+      this.onChange(this.x, this.y);
+    }
+  }
+
+  function computeTwist() {
+    const mx = padMove ? padMove.x : 0;
+    const my = padMove ? padMove.y : 0;
+    const turnX = State.settings.single ? mx : (padTurn ? padTurn.x : 0);
+    const vx = -my * MAX_V;
+    const vy = State.settings.single ? 0 : mx * MAX_V;
+    const vyaw = -turnX * MAX_W;
+    State.twist = { vx: vx, vy: vy, vyaw: vyaw };
+    $('#roVx').textContent = 'vx ' + fixed(vx, 2);
+    $('#roVy').textContent = 'vy ' + fixed(vy, 2);
+    $('#roVyaw').textContent = 'vyaw ' + fixed(vyaw, 2);
+    return State.twist;
+  }
+
+  function driveBlocked() {
+    if (State.conn !== 'connected') return '控制通道未建立 · 摇杆已禁用';
+    if (State.modeError) return State.modeError;
+    return null;
+  }
+
+  function startIntentLoop() {
+    if (intentTimer) return;
+    intentTimer = setInterval(() => {
+      if (State.view !== 'drive') return;
+      const blocked = driveBlocked();
+      const active = (padMove && padMove.active) || (!State.settings.single && padTurn && padTurn.active);
+      if (blocked) {
+        if (!window.__blockedShown) {
+          showDriveBanner('控制通道不可用', blocked);
+          window.__blockedShown = true;
+        }
+        return;
+      }
+      if (!active) return; // 松手后由 up() 发一次零速，这里不再重复
+      const t = computeTwist();
+      link.tell('robot.move', { vx: t.vx, vy: t.vy, vyaw: t.vyaw });
+    }, INTENT_MS);
+  }
+
+  function stopIntentLoop() {
+    if (intentTimer) clearInterval(intentTimer);
+    intentTimer = null;
+    if (link) { link.tell('robot.move', { vx: 0, vy: 0, vyaw: 0 }); }
+  }
+
+  function stopNow(why) {
+    State.twist = { vx: 0, vy: 0, vyaw: 0 };
+    if (padMove) { padMove.x = 0; padMove.y = 0; padMove.knob.style.transform = 'translate(0px,0px)'; }
+    if (padTurn) { padTurn.x = 0; padTurn.y = 0; padTurn.knob.style.transform = 'translate(0px,0px)'; }
+    $('#roVx').textContent = 'vx 0.00';
+    $('#roVy').textContent = 'vy 0.00';
+    $('#roVyaw').textContent = 'vyaw 0.00';
+    if (!link) return;
+    link.tell('robot.move', { vx: 0, vy: 0, vyaw: 0 });
+    link.tell('robot.stop', {});
+    note('STOP ' + (why || ''));
+    toast('已发 robot.stop');
+  }
+
+  function showDriveBanner(title, detail) {
+    const el = $('#driveBanner');
+    el.classList.add('on');
+    $('#driveBannerText').innerHTML = '<b>' + escapeHtml(title) + '</b>' + (detail ? '<br>' + escapeHtml(detail) : '');
+  }
+
+  function hideDriveBanner() {
+    $('#driveBanner').classList.remove('on');
+    window.__blockedShown = false;
+  }
+
+  /* ── 04 健康 ──────────────────────────────────────────── */
+
+  function renderHealth() {
+    const h = State.health;
+    const name = robotName();
+    $('#healthSub').textContent = name + ' · ' + (State.healthAt ? nowClock() : '等待首次应答');
+    const online = jointsOnline(h);
+    $('#healthBusPill').innerHTML = '<i class="dot"></i>' + (online === null ? '—' : online + '/15');
+    $('#healthBusPill').className = 'pill ' + (online === 15 ? 'ok' : (online === null ? '' : 'bad'));
+
+    const ring = $('#healthRing');
+    const ratio = online === null ? 0 : clamp(online / 15, 0, 1);
+    const color = online === 15 ? '#3DDC84' : (online === null ? '#232B34' : '#FFB020');
+    ring.style.background = `conic-gradient(${color} 0 ${ratio * 100}%, #232B34 0)`;
+    $('#ringValue').textContent = online === null ? '—' : online + '/15';
+
+    $('#sBattery').innerHTML = h && h.percent !== null
+      ? Math.round(h.percent) + '%<small>' + fixed(h.volts, 2) + ' V</small>' : '—';
+    $('#sTemp').innerHTML = h && h.cpuTempC !== null ? Math.round(h.cpuTempC) + '°C' : '—';
+    $('#sLoop').innerHTML = h && h.loopHz !== null
+      ? fixed(h.loopHz, 1) + '<small>Hz</small>' : '—';
+    $('#sRtt').innerHTML = State.video && State.video.rtt !== null
+      ? State.video.rtt + '<small>ms</small>' : '—';
+
+    const banners = [];
+    if (!h) {
+      banners.push(banner('warn', '还没有 health 应答', '控制通道已建立但 robot.health 没回。' + (State.lastError || '')));
+    } else {
+      if (!h.healthy) banners.push(banner('warn', '机器人自报不健康', (h.reason || '未给出原因') + (h.degraded ? '（板级问题，不是本版本引入）' : '')));
+      if (h.missingKnown && h.missing.length > 0) {
+        banners.push(banner('warn', 'bus ' + (15 - h.missing.length) + '/15', '关节未应答：ID ' + h.missing.join(' / ') + ' · 查舵机线或供电'));
+      }
+      if (!h.imuReady) banners.push(banner('warn', 'IMU 未就绪', 'imu.ready = false · 姿态估计不可信'));
+      if (State.modeError) banners.push(banner('bad', '驾驶被拒绝', State.modeError));
+    }
+    $('#healthBanner').innerHTML = banners.join('');
+
+    const rows = JOINT_GROUPS.map((g) => {
+      const chips = g.ids.map((id) => {
+        if (!h || !h.missingKnown) return '<span class="unknown">' + id + '</span>';
+        return h.missing.indexOf(id) >= 0 ? '<span class="miss">' + id + '</span>' : '<span>' + id + '</span>';
+      }).join('');
+      const miss = h && h.missingKnown ? g.ids.filter((id) => h.missing.indexOf(id) >= 0).length : -1;
+      const count = miss < 0 ? '—' : (5 - miss) + '/5';
+      return '<div class="srow"><div class="sname">' + g.name + '<small>' + g.suffix + '</small></div>' +
+        '<div class="chips">' + chips + '</div>' +
+        '<span class="scount' + (miss > 0 ? ' bad' : '') + '">' + count + '</span></div>';
+    }).join('');
+    $('#servoRows').innerHTML = rows;
+    $('#servoMore').textContent = h && h.missingKnown
+      ? (h.missing.length ? h.missing.length + ' 个缺席' : '3 组 · 无缺席') : '未知';
+
+    const imuNote = h
+      ? (h.imuReady ? (h.imuStale > 0 ? 'stale ' + h.imuStale + ' 次' : '姿态正常') : '未就绪')
+      : '—';
+    $('#sysRows').innerHTML = [
+      sysRow('pulse', 'IMU', imuNote + (h && h.loopTarget ? ' · 环 ' + fixed(h.loopTarget, 0) + ' Hz' : ''), h && h.imuReady ? ['ok', '正常'] : ['warn', '异常']),
+      sysRow('cam', '摄像头', State.video && State.video.decoded > 0
+        ? 'H.264 ' + (State.video.width || '?') + '×' + (State.video.height || '?')
+        : '没有解码出帧 · 可能是测试图源', State.video && State.video.decoded > 0 ? ['ok', '出帧'] : ['warn', '无画面']),
+      sysRow('temp', '电机温度', h && h.motorMaxC !== null ? '最高 ' + fixed(h.motorMaxC, 1) + '°C · 均值 ' + fixed(h.motorMeanC, 1) + '°C' : '未上报',
+        h && h.motorMaxC !== null && h.motorMaxC > 70 ? ['warn', '偏热'] : ['ok', '正常']),
+      sysRow('pulse', '控制环', h && h.loopHz !== null ? fixed(h.loopHz, 1) + ' Hz · missed ' + h.missed : '未上报',
+        h && h.loopHz !== null && h.loopHz < (h.loopTarget || 45) * 0.9 ? ['warn', '偏慢'] : ['ok', '正常']),
+    ].join('');
+    $('#healthWhen').textContent = State.healthAt ? '刷新于 ' + nowClock() : '—';
+
+    const events = [];
+    if (State.hello) events.push(ev('', 'hello', 'API ' + State.hello.api_version + ' · ' + (State.hello.daemon_version || '?')));
+    if (State.info) events.push(ev('', 'system.info', (State.info.name || '') + ' · uptime ' + Math.round((State.info.uptime_seconds || 0) / 60) + ' min'));
+    if (State.mode) events.push(ev('', 'robot.mode', State.mode));
+    if (h) events.push(ev('', 'robot.health', (h.healthy ? 'healthy' : 'unhealthy') + (h.reason ? ' · ' + h.reason : '')));
+    $('#evCard').innerHTML = events.join('') || '<div class="ev"><time>—</time><b>还没有事件</b></div>';
+  }
+
+  function banner(kind, title, detail) {
+    return '<div class="banner' + (kind === 'bad' ? ' bad' : '') + '"><svg class="ic"><use href="#i-alert"/></svg>' +
+      '<div><b>' + escapeHtml(title) + '</b>　' + escapeHtml(detail) + '</div></div>';
+  }
+
+  function sysRow(icon, title, detail, badge) {
+    return '<div class="sysrow"><span class="sico"><svg class="ic"><use href="#i-' + icon + '"/></svg></span>' +
+      '<div class="sysmeta"><b>' + escapeHtml(title) + '</b><small>' + escapeHtml(detail) + '</small></div>' +
+      '<span class="pill ' + badge[0] + '">' + escapeHtml(badge[1]) + '</span></div>';
+  }
+
+  function ev(time, title, detail) {
+    return '<div class="ev"><time>' + escapeHtml(time || nowClock()) + '</time><b>' + escapeHtml(title) +
+      '</b><span class="evcode">' + escapeHtml(detail) + '</span>' +
+      '<svg class="ic"><use href="#i-check"/></svg></div>';
+  }
+
+  /* ── 05 技能 ──────────────────────────────────────────── */
+
+  let skillFilter = 'all';
+
+  async function loadSkills() {
+    if (!link || State.conn !== 'connected') { renderSkills(); return; }
+    const out = await link.call('robot.skills', {}, 8000);
+    if (out.ok) {
+      State.skills = out.result || { skills: [], built_in: [] };
+      State.skillsError = null;
+    } else {
+      State.skillsError = rpcErrorText(out.error);
+    }
+    const policies = await link.call('robot.policies', {}, 8000);
+    if (policies.ok && policies.result) State.policies = policies.result;
+    renderSkills();
+    renderSettings();
+  }
+
+  function renderSkills() {
+    const data = State.skills;
+    const table = (data && data.skills) || [];
+    const builtin = (data && data.built_in) || [];
+    const total = table.length + builtin.length;
+    $('#skillsSub').textContent = data
+      ? 'robot.skills · ' + total + ' 个可用'
+      : (State.conn === 'connected' ? '还没有读取 · 点右上刷新' : '需要连接机器人');
+
+    const items = [];
+    table.forEach((s) => items.push({ name: s.name, kind: 'table', duration: s.duration, note: '策略表' + (s.overridden ? ' · 覆盖过' : '') }));
+    builtin.forEach((n) => items.push({ name: n, kind: 'builtin', duration: null, note: '内置 · daemon 驱动' }));
+
+    const shown = items.filter((i) => skillFilter === 'all' || i.kind === skillFilter);
+    $('#catRow').style.display = items.length ? 'flex' : 'none';
+    if (!shown.length) {
+      const why = State.skillsError
+        ? State.skillsError
+        : (State.conn === 'connected'
+          ? '这台机器人没有技能表：robot.skills 返回空。策略槽位在下面，仍然可以驾驶。'
+          : '先连接机器人，再读取 robot.skills。');
+      $('#skillGrid').innerHTML = '<div class="card empty wide">' + escapeHtml(why) + '</div>';
+    } else {
+      $('#skillGrid').innerHTML = shown.map((i) =>
+        '<button class="skill" data-skill="' + escapeHtml(i.name) + '">' +
+          '<span class="sdur">' + (i.duration === null || i.duration === undefined ? '—' : Math.round(i.duration) + 's') + '</span>' +
+          '<div class="semo">' + (i.kind === 'builtin' ? '⚙️' : '🦆') + '</div>' +
+          '<div class="smeta"><b>' + escapeHtml(i.name) + '</b><small>' + escapeHtml(i.note) + '</small></div>' +
+        '</button>').join('');
+      Array.from($('#skillGrid').querySelectorAll('.skill')).forEach((el) => {
+        el.onclick = () => confirmSkill(el.dataset.skill);
+      });
+    }
+    $('#runningCard').innerHTML = '';
+    renderPolicySlots();
+    $('#skillsNote').innerHTML = '执行中随时按 <b>STOP</b>；未站稳时 <b>robot.do — not home yet</b> 会原样透出。';
+  }
+
+  /** 策略槽位（只读）：这里才看得出「哪几个策略被覆盖成空」和是否 enabled/homed。 */
+  function renderPolicySlots() {
+    const pol = State.policies;
+    if (!pol) {
+      $('#policyNote').textContent = 'robot.policies · 未读取';
+      const host = $('#policySlots');
+      if (host) host.remove();
+      return;
+    }
+    $('#policyNote').textContent = (pol.enabled ? 'enabled' : 'disabled') + ' · ' +
+      (pol.homed ? '已站稳' : '未站稳') + ' · ' + pol.mode + (pol.sitting ? ' · 坐着' : '');
+    let host = $('#policySlots');
+    if (!host) {
+      host = document.createElement('div');
+      host.className = 'setlist';
+      host.id = 'policySlots';
+      host.style.marginTop = '9px';
+      $('.policy').insertAdjacentElement('afterend', host);
+    }
+    const slots = (pol.slots || []).map((s) => {
+      const state = s.error
+        ? '<span class="pill bad">错误</span>'
+        : (s.path ? '<span class="pill ok">' + escapeHtml(s.origin || '自定义') + '</span>' : '<span class="pill warn">空</span>');
+      return '<div class="setrow"><span class="setico"><svg class="ic"><use href="#i-spark"/></svg></span>' +
+        '<div class="setmeta"><b>' + escapeHtml(s.slot) + '</b>' +
+        '<small class="mono">' + escapeHtml(s.error || s.path || '没有加载策略') + '</small></div>' +
+        state + '</div>';
+    }).join('');
+    host.innerHTML = slots || '<div class="setrow"><div class="setmeta"><b>没有槽位</b></div></div>';
+  }
+
+  function confirmSkill(name) {
+    infoSheet('执行技能 ' + name, 'robot.do · 机器人会动',
+      '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-alert"/></svg><div>' +
+      '确认机器人周围没有人和障碍物。未站稳时会被拒绝，原因会原样显示。</div></div>',
+      [{ label: '确认执行', kind: 'primary', run: () => runSkill(name) }, { label: '取消' }]);
+  }
+
+  async function runSkill(name) {
+    if (!link || State.conn !== 'connected') { toast('未连接'); return; }
+    const out = await link.call('robot.do', { name: name }, 12000);
+    if (out.ok) {
+      toast('robot.do ' + name + ' 已接受');
+      $('#runningCard').innerHTML = '<div class="card running-card"><div class="ricon2">🦆</div>' +
+        '<div class="rmeta3"><div class="rtop"><b>正在执行 · ' + escapeHtml(name) + '</b><span class="pill accent">robot.do</span></div>' +
+        '<div class="pbar"><i style="width:62%"></i></div><small class="mono">' + escapeHtml(JSON.stringify(out.result || {}).slice(0, 80)) + '</small></div>' +
+        '<button class="ministopper" id="miniStop">STOP</button></div>';
+      const stop = $('#miniStop');
+      if (stop) stop.onclick = () => stopNow('技能中止');
+    } else {
+      const text = rpcErrorText(out.error);
+      infoSheet('robot.do — ' + text, '协议拒绝原样透出',
+        '<div class="errbox"><b>' + escapeHtml(text) + '</b><p>这是机器人自己给的答案，没有翻译。</p></div>',
+        [{ label: '知道了', kind: 'primary' }]);
+    }
+  }
+
+  /* ── 06 设置 ──────────────────────────────────────────── */
+
+  function appVersionText() {
+    const info = State.appInfo;
+    if (!info) return '—';
+    return info.version + ' (' + info.code + ')';
+  }
+
+  function renderSettings() {
+    const h = State.health;
+    $('#settingsSub').textContent = (State.robot ? State.robot.name : '未连接') + ' · 当前会话';
+    $('#pairPill').innerHTML = '<svg class="ic"><use href="#i-shield"/></svg>' +
+      (ble.connected ? (ble.bonded ? 'BLE 已配对' : 'BLE 已连') : (State.conn === 'connected' ? 'WebRTC' : '未连接'));
+    $('#setName').textContent = robotName();
+    $('#setAddr').textContent = State.robot
+      ? State.robot.host + ' · ' + (State.hello && State.hello.daemon_version ? '固件 ' + State.hello.daemon_version : '固件 —')
+      : '—';
+    $('#setNet').textContent = State.conn === 'connected' ? 'Wi-Fi 已连接' : (State.conn === 'failed' ? '连接失败' : '未连接');
+    $('#setNet').className = 'pill ' + (State.conn === 'connected' ? 'ok' : '');
+    $('#setApi').textContent = 'API ' + (State.hello ? State.hello.api_version : '—');
+    $('#setBat').textContent = h && h.percent !== null ? Math.round(h.percent) + '%' : '—';
+    $('#setVolt').textContent = h && h.volts !== null ? fixed(h.volts, 2) + ' V' : '—';
+    $('#rowWifiSub').textContent = State.net && State.net.ssid
+      ? State.net.ssid + ' · ' + (State.net.signal === undefined ? '—' : State.net.signal + '%') + ' · ' +
+        (State.net.ip4 || '无地址') + ' · 更换需要蓝牙'
+      : (ble.connected ? '蓝牙已连接 · 可开始扫描' : '需要蓝牙配网');
+    $('#rowBtState').textContent = ble.connected ? (ble.bonded ? '已配对' : '已连接') : '未连接';
+    $('#tgSingle').classList.toggle('on', !!State.settings.single);
+    $('#tgStats').classList.toggle('on', !!State.settings.stats);
+    $('#rowStatsSub').textContent = State.video && State.video.decoded > 0
+      ? (State.video.width || '?') + '×' + (State.video.height || '?') + ' · ' +
+        (State.video.fps === null ? '—' : Math.round(State.video.fps)) + ' fps · ' + (State.video.rtt === null ? '—' : State.video.rtt + ' ms')
+      : '分辨率 · fps · 编码 · rtt';
+    $('#aboutSub').textContent = '版本 ' + appVersionText();
+    $('#footApp').textContent = appVersionText();
+    $('#footRobot').textContent = State.hello
+      ? '机器人 ' + (State.hello.daemon_version || '?') + ' · API ' + State.hello.api_version
+      : '机器人 —';
+  }
+
+  /* ── 02 配网 ──────────────────────────────────────────── */
+
+  let provStep = 1;
+
+  function openProvision(hit) {
+    State.ble.phase = 'idle';
+    State.ble.device = hit || null;
+    State.ble.networks = [];
+    State.ble.selected = null;
+    State.ble.message = hit ? '准备连接 ' + (hit.name || hit.id) : '扫描 BLE 广播';
+    provStep = 1;
+    show('provision');
+    renderProvision();
+    if (hit) runProvisionConnect(hit);
+    else runProvisionScan();
+  }
+
+  function setStep(n) {
+    provStep = n;
+    Array.from($('#provSteps').children).forEach((el) => {
+      if (!el.dataset.step) return;
+      const s = Number(el.dataset.step);
+      el.className = 'st' + (s < n ? ' done' : (s === n ? ' on' : ''));
+      el.querySelector('i').textContent = s < n ? '✓' : String(s);
+    });
+  }
+
+  function renderProvision() {
+    const body = $('#provBody');
+    const b = State.ble;
+    $('#provState').innerHTML = '<i class="dot"></i>' + (ble.connected ? (ble.bonded ? '已配对' : '已连接') : '未连接');
+    $('#provState').className = 'pill ' + (ble.connected ? 'ok' : '');
+    $('#provSub').textContent = b.device ? (b.device.name || b.device.id) : '选择机器人';
+    setStep(provStep);
+
+    if (!hasNative()) {
+      body.innerHTML = '<div class="card empty">这次运行的容器没有蓝牙原生桥。<br>用「发现」页的手动 IP 连接，或用板子的热点 10.42.0.1。</div>';
+      return;
+    }
+
+    let html = '';
+    if (b.message) {
+      html += '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-link"/></svg><div>' +
+        escapeHtml(b.message) + '</div></div>';
+    }
+    if (b.error) {
+      html += '<div class="banner bad" style="margin-top:8px"><svg class="ic"><use href="#i-alert"/></svg><div>' +
+        escapeHtml(b.error) + '</div></div>';
+    }
+
+    if (provStep <= 2) {
+      html += '<div class="secrow"><h2>机器人</h2><span class="more">' + (b.scanning ? '扫描中…' : 'BLE 广播') + '</span></div>';
+      html += '<div class="netlist">';
+      if (b.devices && b.devices.length) {
+        b.devices.forEach((d, i) => {
+          html += '<button class="net' + (b.device && b.device.id === d.id ? ' selected' : '') + '" data-ble="' + i + '">' +
+            '<span class="nico"><svg class="ic"><use href="#i-bt"/></svg></span>' +
+            '<div class="nmeta"><b>' + escapeHtml(d.name || 'Microduck') + '</b>' +
+            '<small class="mono">' + escapeHtml(d.ip || '0.0.0.0') + ' · ' + d.rssi + ' dBm</small></div>' +
+            (b.device && b.device.id === d.id ? '<span class="ncheck"><svg class="ic"><use href="#i-check"/></svg></span>' : '<span class="nlock"><svg class="ic"><use href="#i-chev"/></svg></span>') +
+          '</button>';
+        });
+      } else {
+        html += '<div class="card empty">' + (b.scanning ? '正在扫描…' : '还没有扫到广播') + '</div>';
+      }
+      html += '</div>';
+
+      // 广播里就带着机器人的 IPv4：蓝牙这条链路在 HarmonyOS 上还没走通时，
+      // 用同一个地址走 8443 仍然能把机器人开起来，所以这条路要一直摆在这里。
+      if (b.device && b.device.ip && b.device.ip !== '0.0.0.0') {
+        html += '<button class="btn ghost" style="margin-top:10px" id="provIpOnly">' +
+          '<svg class="ic"><use href="#i-wifi"/></svg>直接用 ' + escapeHtml(b.device.ip) + ' 连接（跳过蓝牙）</button>';
+      }
+
+      html += '<div class="field"><div class="flabel"><span>配对 PIN（6 位数字）</span><span>默认 000000</span></div>' +
+        '<input id="provPin" type="number" inputmode="numeric" maxlength="6" value="' + (Store.read('pin', '000000')) + '"></div>';
+      html += '<button class="btn primary" style="margin-top:10px" id="provAuth"' +
+        (ble.connected ? '' : ' disabled') + '>认证并读取网络</button>';
+      html += '<div class="wifinote"><svg class="ic"><use href="#i-lock"/></svg><span>第一次连接时系统会弹配对框。<b>配对成功不等于认证成功</b>，还要这一步的 PIN。</span></div>';
+    } else {
+      html += '<div class="secrow"><h2>附近的 Wi-Fi</h2><span class="more">' + (b.scanningNet ? '扫描中…' : (b.networks.length + ' 个')) + '</span></div>';
+      html += '<div class="netlist">';
+      if (b.networks.length) {
+        b.networks.forEach((n, i) => {
+          const sel = b.selected && b.selected.ssid === n.ssid;
+          html += '<button class="net' + (sel ? ' selected' : '') + '" data-net="' + i + '">' +
+            '<span class="nico"><svg class="ic"><use href="#i-wifi"/></svg></span>' +
+            '<div class="nmeta"><b>' + escapeHtml(n.ssid || '(隐藏网络)') + '</b>' +
+            '<small>' + n.signal + '% · ' + escapeHtml(n.security || 'unknown') + (n.saved ? ' · 已保存' : '') + '</small></div>' +
+            (sel ? '<span class="ncheck"><svg class="ic"><use href="#i-check"/></svg></span>' : (n.security && n.security !== 'open' ? '<span class="nlock"><svg class="ic"><use href="#i-lock"/></svg></span>' : '')) +
+          '</button>';
+        });
+      } else {
+        html += '<div class="card empty">' + (b.scanningNet ? '正在扫描…' : '没有网络：点上面「重新扫描」') + '</div>';
+      }
+      html += '</div>';
+      if (b.selected && b.selected.security !== 'open') {
+        html += '<div class="field"><div class="flabel"><span>密码（' + escapeHtml(b.selected.security) + '）</span><span id="pskLen">0 字符</span></div>' +
+          '<input id="provPsk" type="password" autocomplete="off"></div>';
+      }
+      html += '<button class="btn primary" style="margin-top:10px" id="provJoin"' + (b.selected ? '' : ' disabled') + '>连接这个网络</button>';
+      html += '<div class="wifinote"><svg class="ic"><use href="#i-clock"/></svg><span>预计 6–12 秒 · 失败会保留当前网络，不会把机器人踢下线。</span></div>';
+    }
+    body.innerHTML = html;
+
+    Array.from(body.querySelectorAll('[data-ble]')).forEach((el) => {
+      el.onclick = () => {
+        const d = b.devices[Number(el.dataset.ble)];
+        if (d) runProvisionConnect(d);
+      };
+    });
+    const auth = $('#provAuth');
+    if (auth) auth.onclick = () => runProvisionAuth();
+    const ipOnly = $('#provIpOnly');
+    if (ipOnly) {
+      ipOnly.onclick = async () => {
+        const host = b.device && b.device.ip;
+        if (!host) return;
+        await ble.disconnect();
+        show('discover');
+        connectTo(host, (b.device && b.device.name) || 'Microduck');
+      };
+    }
+    Array.from(body.querySelectorAll('[data-net]')).forEach((el) => {
+      el.onclick = () => {
+        b.selected = b.networks[Number(el.dataset.net)];
+        renderProvision();
+      };
+    });
+    const psk = $('#provPsk');
+    if (psk) {
+      psk.oninput = () => { const l = $('#pskLen'); if (l) l.textContent = psk.value.length + ' 字符'; };
+    }
+    const join = $('#provJoin');
+    if (join) join.onclick = () => runProvisionJoin();
+  }
+
+  async function runProvisionScan() {
+    State.ble.scanning = true;
+    State.ble.message = '扫描 BLE（6 秒）…';
+    renderProvision();
+    try {
+      State.ble.devices = duckOnly(await ble.scan(6000));
+      State.ble.message = State.ble.devices.length ? '找到 ' + State.ble.devices.length + ' 台' : '没扫到 Microduck 的广播，可重试';
+    } catch (e) {
+      State.ble.devices = [];
+      State.ble.error = '扫描失败：' + errorText(e);
+    }
+    State.ble.scanning = false;
+    renderProvision();
+  }
+
+  async function runProvisionConnect(hit) {
+    State.ble.device = hit;
+    State.ble.error = '';
+    State.ble.message = '连接 ' + (hit.name || hit.id) + ' · 第一次会弹系统配对框';
+    provStep = 1;
+    renderProvision();
+    try {
+      await ble.connect(hit.id);
+      State.ble.message = '已连接' + (ble.bonded ? '（已配对）' : '') + ' · 下一步认证';
+      provStep = 2;
+    } catch (e) {
+      State.ble.error = errorText(e) +
+        '。蓝牙这条链路在 HarmonyOS 上还没走通（服务发现 2900099），可以点上面「直接用 IP 连接」。';
+      State.ble.message = '';
+      await ble.disconnect();
+    }
+    renderProvision();
+  }
+
+  async function runProvisionAuth() {
+    const pin = ($('#provPin') && $('#provPin').value) || '000000';
+    Store.write('pin', pin);
+    State.ble.message = 'system.authenticate …';
+    State.ble.error = '';
+    renderProvision();
+    const hello = await ble.call('hello', { api_version: API_VERSION }, 8000);
+    if (!hello.ok) {
+      State.ble.error = 'hello 失败：' + rpcErrorText(hello.error);
+      renderProvision();
+      return;
+    }
+    State.ble.hello = hello.result;
+    const auth = await ble.call('system.authenticate', { pin: pin }, 10000);
+    if (!auth.ok) {
+      State.ble.error = '认证失败：' + rpcErrorText(auth.error);
+      State.ble.message = '';
+      renderProvision();
+      return;
+    }
+    State.ble.authed = true;
+    provStep = 3;
+    State.ble.message = '已认证 · 读取网络列表';
+    renderProvision();
+    await runProvisionScanNet();
+  }
+
+  async function runProvisionScanNet() {
+    State.ble.scanningNet = true;
+    renderProvision();
+    const out = await ble.call('net.scan', {}, 20000);
+    State.ble.scanningNet = false;
+    if (out.ok && out.result && Array.isArray(out.result.networks)) {
+      State.ble.networks = out.result.networks;
+      State.ble.message = State.ble.networks.length + ' 个网络';
+      setStep(3);
+    } else {
+      State.ble.error = 'net.scan 失败：' + rpcErrorText(out.error);
+    }
+    renderProvision();
+  }
+
+  async function runProvisionJoin() {
+    const target = State.ble.selected;
+    if (!target) return;
+    const pskEl = $('#provPsk');
+    const params = { ssid: target.ssid };
+    if (target.security !== 'open') {
+      const psk = pskEl ? pskEl.value : '';
+      if (!psk) { toast('先填密码'); return; }
+      params.psk = psk;
+    }
+    setStep(4);
+    State.ble.message = 'net.connect ' + target.ssid + ' …';
+    State.ble.error = '';
+    renderProvision();
+    const out = await ble.call('net.connect', params, 30000);
+    if (!out.ok) {
+      State.ble.error = 'net.connect 失败：' + rpcErrorText(out.error);
+      renderProvision();
+      return;
+    }
+    const r = out.result || {};
+    if (r.outcome === 'failed') {
+      State.ble.error = '失败：' + (r.reason || 'other') + (r.detail ? ' · ' + r.detail : '');
+      renderProvision();
+      return;
+    }
+    State.ble.message = '已连上 ' + (r.ssid || target.ssid) + (r.ip4 ? ' · ' + r.ip4 : ' · 等 DHCP') ;
+    renderProvision();
+    let ip = r.ip4 || null;
+    for (let i = 0; i < 12 && !ip; i++) {
+      await new Promise((res) => setTimeout(res, 1000));
+      const st = await ble.call('net.status', {}, 8000);
+      if (st.ok && st.result && st.result.ip4) ip = st.result.ip4;
+    }
+    if (ip) {
+      State.ble.message = '配网成功 · ' + ip + ' · 可以断开蓝牙去驾驶';
+      State.last = { host: ip, name: (State.ble.device && State.ble.device.name) || 'Microduck', seenAt: Date.now() };
+      Store.write('last', State.last);
+      await ble.disconnect();
+      provStep = 4;
+      renderProvision();
+      infoSheet('配网成功', ip + ' · ' + (r.ssid || target.ssid),
+        '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-check"/></svg><div>已断开蓝牙。接下来走 8443 连接驾驶。</div></div>',
+        [{ label: '连接并驾驶', kind: 'primary', run: () => connectTo(ip, (State.ble.device && State.ble.device.name) || 'Microduck') }]);
+    } else {
+      State.ble.error = 'net.connect 返回成功但没有拿到 IP，用 net.status 再确认一次';
+      renderProvision();
+    }
+  }
+
+  /* ── 事件绑定 ─────────────────────────────────────────── */
+
+  let padMove = null;
+  let padTurn = null;
+
+  function bind() {
+    $$('.tab').forEach((t) => {
+      t.onclick = () => {
+        const view = t.dataset.tab;
+        if (view === 'drive' && State.conn !== 'connected') {
+          toast(State.last ? '先连接机器人' : '还没有机器人的地址');
+          return;
+        }
+        show(view);
+        if (view === 'skills' && !State.skills) loadSkills();
+      };
+    });
+
+    $('#btnRescan').onclick = () => scanNear(false);
+    $('#btnManual').onclick = () => {
+      const v = ($('#manualIp').value || '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+      if (!v) { toast('填一个 IP'); return; }
+      connectTo(v, 'Microduck');
+    };
+
+    $('#driveBack').onclick = () => { stopNow('退出驾驶'); show('discover'); };
+    $('#btnStop').onclick = () => stopNow('按了 STOP');
+    $('#btnHome').onclick = () => {
+      infoSheet('站起来 · robot.init', '机器人会通电并回到站立姿态',
+        '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-alert"/></svg><div>' +
+        '确认支撑面平稳、周围没有人和线。<b>没站稳时不能驾驶</b>。</div></div>',
+        [{ label: '确认站起来', kind: 'primary', run: async () => {
+          const out = await link.call('robot.init', {}, 20000);
+          toast(out.ok ? 'robot.init 已接受' : 'robot.init 失败：' + rpcErrorText(out.error));
+          pollOnce();
+        } }, { label: '取消' }]);
+    };
+    $('#btnSkills').onclick = () => { show('skills'); loadSkills(); };
+    $('#btnHealthRefresh').onclick = () => { pollOnce(); toast('已刷新'); };
+    $('#btnSkillsRefresh').onclick = () => loadSkills();
+
+    $$('#catRow .cat').forEach((c) => {
+      c.onclick = () => {
+        skillFilter = c.dataset.cat;
+        $$('#catRow .cat').forEach((x) => x.classList.toggle('on', x === c));
+        renderSkills();
+      };
+    });
+
+    $('#rowWifi').onclick = () => openProvision(null);
+    $('#rowBt').onclick = () => openProvision(null);
+    $('#rowSingle').onclick = () => {
+      State.settings.single = !State.settings.single;
+      Store.write('settings', State.settings);
+      applyDriveLayout();
+      renderSettings();
+    };
+    $('#rowStats').onclick = () => {
+      State.settings.stats = !State.settings.stats;
+      Store.write('settings', State.settings);
+      $('#vbadge').style.display = State.settings.stats ? 'flex' : 'none';
+      renderSettings();
+    };
+    $('#rowLogs').onclick = async () => {
+      if (!link || State.conn !== 'connected') { toast('未连接'); return; }
+      const out = await link.call('system.logs', { lines: 40 }, 12000);
+      const text = out.ok
+        ? (Array.isArray(out.result) ? out.result.join('\n') : JSON.stringify(out.result, null, 2))
+        : rpcErrorText(out.error);
+      infoSheet('系统日志', 'system.logs · 最近 40 行',
+        '<pre class="mono" style="max-height:46vh;overflow:auto;font-size:9.5px;line-height:1.6;margin:0;white-space:pre-wrap;color:#B9C4CF">' +
+        escapeHtml(text) + '</pre>', [{ label: '关闭', kind: 'ghost' }]);
+    };
+    $('#rowReboot').onclick = () => {
+      infoSheet('重启机器人', 'system.reboot · 约 20 秒',
+        '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-alert"/></svg><div>重启会让舵机断电，机器人会软倒。</div></div>',
+        [{ label: '确认重启', kind: 'primary', run: async () => {
+          const out = await link.call('system.reboot', {}, 8000);
+          toast(out.ok ? '已下发重启' : '失败：' + rpcErrorText(out.error));
+        } }, { label: '取消' }]);
+    };
+    $('#rowUpdate').onclick = () => {
+      toast('固件更新只走蓝牙，需要先连上蓝牙');
+      openProvision(null);
+    };
+    $('#rowDiag').onclick = () => {
+      const trail = State.trail.length ? State.trail.join('\n') : '还没有记录';
+      infoSheet('连接诊断', (State.robot ? State.robot.host : '—') + ' · 8443',
+        '<pre class="mono" style="max-height:46vh;overflow:auto;font-size:9.5px;line-height:1.6;margin:0;white-space:pre-wrap;color:#B9C4CF">' +
+        escapeHtml(trail) + '</pre>', [{ label: '关闭', kind: 'ghost' }]);
+    };
+    $('#rowAbout').onclick = () => {
+      infoSheet('关于 Microduck', 'App ' + appVersionText(),
+        '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-shield"/></svg><div>' +
+        '鸿蒙端由 ArkWeb 承载，视频与控制走 WebRTC 8443，配网走 BLE。' +
+        (State.hello ? '<br>机器人：' + escapeHtml(State.hello.daemon_version || '?') + ' · API ' + State.hello.api_version : '') +
+        '</div></div>', [{ label: '关闭', kind: 'ghost' }]);
+    };
+
+    $('#provBack').onclick = async () => { await ble.disconnect(); show('discover'); };
+    $('#failClose').onclick = () => closeSheet('failSheet');
+    $('#failRetry').onclick = () => {
+      closeSheet('failSheet');
+      if (State.robot) connectTo(State.robot.host, State.robot.name);
+    };
+    $('#failPick').onclick = () => { closeSheet('failSheet'); show('discover'); };
+    $('#failSnap').onclick = () => {
+      closeSheet('failSheet');
+      if (!State.robot) return;
+      State.conn = 'degraded';
+      if (!snapshot) snapshot = new Snapshot(State.robot.host, $('#snap'));
+      snapshot.start();
+      $('#testPat').classList.remove('on');
+      $('#cam').style.opacity = '0';
+      toast('快照模式：只看得见，摇杆禁用');
+      show('drive');
+      showDriveBanner('snapshot 1 fps', '控制需要 8443 · 摇杆已禁用');
+      applyDriveLayout();
+    };
+
+    $$('[data-close]').forEach((el) => { el.onclick = () => closeSheet(el.dataset.close); });
+
+    window.addEventListener('resize', () => {
+      if (padMove) padMove.measure();
+      if (padTurn) padTurn.measure();
+    });
+  }
+
+  function applyDriveLayout() {
+    const single = !!State.settings.single;
+    const turnWrap = $('#padTurn').parentElement;
+    turnWrap.style.display = single ? 'none' : 'flex';
+    $('#vbadge').style.display = State.settings.stats ? 'flex' : 'none';
+    const homed = !State.policies || State.policies.homed !== false;
+    const blocked = State.conn !== 'connected' || !homed;
+    $('#padMove').classList.toggle('disabled', blocked);
+    $('#padTurn').classList.toggle('disabled', blocked);
+    if (State.conn !== 'connected') {
+      if (State.conn === 'degraded') showDriveBanner('snapshot 1 fps', '控制需要 8443 · 摇杆已禁用');
+      return;
+    }
+    if (!homed) {
+      // ui-spec §3.1 的原文：不翻译，直接说清会怎么被拒
+      showDriveBanner('还没站稳', '还没站稳：robot.move 会被拒绝（not home yet）· 先按「站起来」');
+    } else if (!State.lastError) {
+      hideDriveBanner();
+    }
+  }
+
+  /* ── 启动 ─────────────────────────────────────────────── */
+
+  async function boot() {
+    if (hasNative()) {
+      try { State.appInfo = await nativeCall('appInfo'); } catch (e) { /* 拿不到就显示 — */ }
+      nativeCall('setKeepScreenOn', true).catch(() => {});
+    } else {
+      State.appInfo = { version: 'web', code: 0 };
+    }
+    padMove = new Pad($('#padMove'), $('#knobMove'), () => { computeTwist(); });
+    padTurn = new Pad($('#padTurn'), $('#knobTurn'), () => { computeTwist(); });
+    bind();
+    applyDriveLayout();
+    $('#manualIp').value = State.last ? State.last.host : '';
+    renderDiscover();
+    renderHealth();
+    renderSkills();
+    renderSettings();
+    show('discover');
+    const deepView = () => {
+      const deep = (location.hash || '').replace('#', '');
+      if (deep === 'health' || deep === 'skills' || deep === 'settings' || deep === 'drive' || deep === 'discover') {
+        show(deep);
+        if (deep === 'skills') loadSkills();
+      }
+    };
+    deepView();
+    window.addEventListener('hashchange', deepView);
+    scanNear(true);
+  }
+
+  boot();
+
+  // 真机自测/现场排查用的入口：DevTools 里可以直接看状态、重放一条 RPC。
+  // 只读，不提供任何发命令的捷径，避免把「调试口」变成「遥控后门」。
+  window.DuckDiag = {
+    state: () => State,
+    raw: (method) => (link ? link.call(method, {}, 8000) : Promise.resolve({ ok: false, error: '未连接' })),
+    trail: () => State.trail.join('\n'),
+    bleState: () => ble.state(),
+    bleScan: (ms) => ble.scan(ms === undefined ? 6000 : ms),
+  };
+})();

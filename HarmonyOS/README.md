@@ -1,82 +1,113 @@
-# HarmonyOS NEXT 端
+# HarmonyOS NEXT 端（真机可跑）
 
-原生 ArkTS。传输与界面规则以 [`../Common/docs/design.md`](../Common/docs/design.md) 为准，
-UI 以 [`../Common/prototype/microduck-drive-prototype.html`](../Common/prototype/microduck-drive-prototype.html) 为准。
+网页承载 + 原生补口子：**界面与传输在 ArkWeb 里（`entry/src/main/resources/rawfile/app/`），
+BLE / 转屏 / 常亮在原生侧（`entry/src/main/ets/`）**。
 
-> 目标：HarmonyOS NEXT（最新稳定版；工程 `compatibleSdkVersion` 从 API 12 起，按目标机型上调）。
-> **没有 APK 通道**：只能 ArkTS 原生应用，或 ArkWeb 承载 Web。
+选这条路的依据不是偏好，是 M0 探针的实测结论：这台机器（HUAWEI Mate 80 Pro，HarmonyOS 7.0.0.111，
+ArkWeb 7.0.0.111）上 `RTCPeerConnection` 能连机器人 `8443`，**H.264 视频解码通、datachannel 通、
+`hello` / `robot.health` 有应答**；而 ArkTS 没有可用的 WebRTC 库。探针页面本体在
+`entry/src/main/resources/rawfile/probe.html`。
 
-## 为什么不能照抄官方 App
+## 现在的样子
 
-官方 App 是 Tauri 2（[`microduck/docs/design/mobile-app.md`](../../microduck/docs/design/mobile-app.md)），
-**Tauri 2 没有鸿蒙后端**，且其仓库私有。鸿蒙这条线只能自己写，能借鉴的只有 `reachy_mini_mobile_app`
-的壳层经验（权限、edge-to-edge、BLE 掉线处理）。
+七块屏与 [`../mockups/README.md`](../mockups/README.md) 的编号一一对应，数值来自
+[`../Common/docs/ui-tokens.json`](../Common/docs/ui-tokens.json)：
 
-## 先做探针（M0，半天）
+| # | 屏 | 传输 | 状态 |
+|---|---|---|---|
+| 01 | 发现 · 我的机器人 | BLE 广播 + 手动 IP | 可用（广播里直接读 IPv4） |
+| 02 | 首启 · BLE 配网 | 仅 BLE | **只到「找到机器人」**，见下面的已知问题 |
+| 03 | 驾驶 · 横屏 | WebRTC 8443 | 可用（H.264 + 10 Hz `robot.move` + STOP） |
+| 04 | 健康 | WebRTC | 可用（15 关节、电池、温度、控制环、IMU） |
+| 05 | 技能 / 策略槽位 | WebRTC | 可用（`robot.skills`、`robot.policies` 只读） |
+| 06 | 设置 | WebRTC | 可用（SSID/信号、真实版本号、诊断、日志、重启） |
+| 07 | 连接失败 / 快照降级 | 8080 `/frame` | 可用（四步连接链逐步标出停在哪） |
 
-ArkWeb 是否足以承载驾驶页，决定后面两条完全不同的路。**探针已写好**：
-[`probe/README.md`](probe/README.md) + [`probe/Index.ets`](probe/Index.ets)，页面本体在
-[`../Common/probe/probe.html`](../Common/probe/probe.html)（Windows Chromium 上已实测 PASS，
-见 [`../Common/docs/m0-report.md`](../Common/docs/m0-report.md)）。
+真机实测（`192.168.3.182` / 0.24.1 / API 73）：`bus 15/15`、`8.31 V`、`55 °C`、
+`256×144 · 5 fps · H264 · 15 ms`、`rtt 32 ms`、`channel ok`。
+这台板子没有摄像头，`[media] source="test"`，视频是测试图，**这不是故障**。
 
-| 探针项 | 期望 | 不成立时 |
+## 构建 / 安装 / 自测（全部命令行）
+
+```powershell
+# 一键：hvigor 构建 → hdc 安装 → 启动 → 把 ArkWeb 的 DevTools 端口转发到本机 9222
+powershell -File tools\build-install.ps1
+
+# 然后在真机上驱动真实页面（点击 / 取值 / 截图），不需要人来点
+python tools\duck_cdp.py --seq "eval:document.body.dataset.view|click:#btnConnect|wait:8000|shot:drive.png"
+```
+
+- `tools/build-install.ps1`：`hvigorw assembleHap` + `hdc install` + `aa start` + `hdc fport`。
+  调试 socket 名字带进程号（`@webview_devtools_remote_<pid>`），每次重启都会变，脚本会先删旧转发再加新的。
+- `tools/duck_cdp.py`：CDP 客户端，`--seq` 一次连接跑完一串动作（`eval` / `click` / `fill` / `wait` / `shot`）。
+  依赖 `pip install websocket-client`。
+- 为什么不用 `uitest uiInput` 点页面：它注入的点击进不到 ArkWeb（系统弹窗倒是能点，
+  坐标要用**物理像素**，例如屏幕 1280×2832 时截图坐标 ×1.54）。
+
+DevTools 开关在 [`entry/src/main/ets/pages/Index.ets`](entry/src/main/ets/pages/Index.ets) 的
+`setWebDebuggingAccess(true)`。**发布前必须改成 false**：开着它，任何能执行 `hdc` 的人都能读到页面内容。
+
+## 已知问题
+
+### 1. BLE 在 HarmonyOS 上只走到「连上」，服务发现失败（2900099）
+
+| 环节 | 结果 | 证据 |
 |---|---|---|
-| `RTCPeerConnection` 建立到 `8443` | 成功 | 走「原生 WebRTC」库 |
-| H.264 视频解码 | 有画面、5 fps | 走「原生 WebRTC」或 JPEG 降级 |
-| datachannel 双向 JSON-RPC | `hello`/`health` 有应答 | 同上 |
-| mDNS 候选（hotspot 场景） | 能连通 `10.42.0.1` | 直接用 IP，不依赖 mDNS |
+| 扫描 + 广播解析 | ✅ | 拿到 `duck-4feb` / `192.168.3.182` / `-36 dBm`，UUID 与厂商数据都对 |
+| GATT 连接 | ✅（需保持扫描） | `state=1 → state=2`，`mtu=517` |
+| **服务发现** | ❌ | `getServices()` 与 `getServices(cb)` 都失败：`2900099 Operation failed`，表是空的 |
 
-探针页面已写好（[`../Common/probe/probe.html`](../Common/probe/probe.html)），壳只要一个 `Web` 组件；
-**连真机**（不是模拟器）跑，结论写回本节与 M0 报告。
+已经排除/确认过的：
 
-## 工程建议
+- **必须保持扫描再连**。HarmonyOS 把「这是随机地址」放在扫描缓存里，扫描一停就按 public 去连，
+  HCI 侧连事件都没有，`state` 永远停在 CONNECTING。现在的做法是连接期间保持扫描、连上再停
+  （`BleCentral.connect` 里的 `startScanRaw` + `endWarmScan`）。
+- **不是机器人不响应**：同一时刻用 Windows/bleak 连同一台机器人，能枚举出完整服务表；
+  机器人侧 `hcitool con` 能看到链路且是 `AUTH ENCRYPT`。
+- **不是地址类型**：连随机地址（`A4:19:…`）和连公共地址（`7C:E7:…`）失败方式一样。
+- **不是权限**：`ACCESS_BLUETOOTH` 已用 `atm perm -g` 授予，扫描正常（未授予时是 `201 Permission denied`）。
 
-| 项 | 建议 |
+顺带发现的机器人侧问题：`btd` 在 03:47 那次重启后**卡住**——进程在、日志停在启动，广告也不再发
+（`btmgmt info` 的 current settings 没有 `advertising`）。`systemctl restart btd` 后立刻恢复并正常打日志
+（`starting service="btd" build=0.24.1` / `serving BLE adapter` / `GATT application registered`）。
+所以「配网失败」要分两种情况看：btd 卡住（重启即可）和 HarmonyOS 侧服务发现失败（待解）。
+
+因此配网页现在提供**逃生路径**：广播里本来就带着机器人的 IPv4，选中设备后可以直接
+「用 192.168.3.x 连接（跳过蓝牙）」，驾驶 / 健康 / 技能 / 设置都不受影响。
+
+## 原生侧结构
+
+| 文件 | 作用 |
 |---|---|
-| 状态机 | ArkTS 单例 `RobotSession`，与 iOS 同名同状态（`discover/wifi/signaling/negotiating/connected/degraded/reconnecting`） |
-| 传输 | 优先 `Web`（ArkWeb）承载原型页；若探针失败，用原生 WebRTC 实现同一 `Transport` 接口 |
-| 摇杆 | `Canvas` 或 `Stack` + `PanGesture`，抬手回中，半径 0.30 |
-| 布局 | `Navigation` + 单页驾驶；横屏用 `window.getLastWindow().setPreferredOrientation()` |
-| 单测 | 状态机纯逻辑，不依赖真机（`@ohos/hypium`） |
+| [`entry/src/main/ets/pages/Index.ets`](entry/src/main/ets/pages/Index.ets) | `Web` 组件 + `javaScriptProxy`（`DuckNative`）+ 调试开关 |
+| [`entry/src/main/ets/common/HostApi.ets`](entry/src/main/ets/common/HostApi.ets) | 桥：`appInfo` / `setOrientation` / `setKeepScreenOn` / `bleState` / `bleScan` / `bleConnect` / `bleCall` / `bleDisconnect` |
+| [`entry/src/main/ets/common/BleCentral.ets`](entry/src/main/ets/common/BleCentral.ets) | GATT 客户端、NDJSON 分帧、MTU 切块写、按请求号回填 |
 
-## BLE（配网与更新，M0.5 起）
+**桥为什么是「请求号 + 回调」而不是 Promise**：`javaScriptProxy` 的 `asyncMethodList` 在这台机器的
+ArkWeb（26.0.0）上不把返回值包成 Promise——实测 `typeof DuckNative.bleScan(50)` 是 `number`。
+现在的写法是 JS 递一个请求号，原生干完活 `runJavaScript` 调 `window.__duckResolve(id, json)`；
+另外，**调用时必须带着 `DuckNative` 当 receiver**（`DuckNative[name](...)`），
+把方法摘下来再调会报 `bridge method can't be invoked on a non-injected object`。
 
-设计、权限边界、三个配网流程见 [`../Common/docs/ble-provisioning.md`](../Common/docs/ble-provisioning.md)。
-鸿蒙侧要用的 API 与权限：
+## 网页侧结构
 
-| 项 | 做法 |
+| 文件 | 作用 |
 |---|---|
-| 扫描 | `ble.startBLEScan([], { dutyMode: SCAN_MODE_LOW_LATENCY })`，**不过滤 service**；结果里自己按 `6f5d2a10-…` 判别 |
-| 广告解析 | `manufacturerData` 里 company `0xFFFF` 的 4 字节 = IPv4；带 `0x01` 的是扩展孪生 |
-| 连接 | `ble.createGattClientDevice(deviceId)` → `connect()` |
-| 特征 | 服务 `6f5d2a10-…`，RPC 特征 `6f5d2a11-…`（同一个 UUID 既写又订阅） |
-| 分帧 | NDJSON，换行即帧；按 `clamp(mtu-3, 20, 512)` 切块，**512 是特征值上限** |
-| 权限 | `ohos.permission.ACCESS_BLUETOOTH`（新版本可能还要「附近设备」相关权限，按 DevEco 报错补） |
-| 线程 | BLE 回调不在 UI 线程，状态更新要切回主线程 |
+| `rawfile/app/index.html` | 七块屏的静态结构 + 图标 sprite |
+| `rawfile/app/app.css` | 全部样式（数值来自 `ui-tokens.json`） |
+| `rawfile/app/core.js` | `Link`（WebRTC 信令 + datachannel JSON-RPC）、`Snapshot`、`Ble`、`parseHealth` |
+| `rawfile/app/app.js` | 视图切换、摇杆、轮询、各屏渲染、配网流程 |
 
-> 本机 `btd` 还没装，所以这一节现在只能写代码、不能联调。先用
-> [`../Common/probe/probe.html`](../Common/probe/probe.html) 的 WebRTC 部分推进 M1/M2。
+驾驶约定与网页控制台一致：按住摇杆 10 Hz 发 `robot.move`（`tell` 语义，不等回包），
+抬手立刻补一次零速，STOP 发零速 + `robot.stop`；机器人自己还有 500 ms deadman。
+`robot.policies.homed === false` 时摇杆直接禁用并显示
+`robot.move 会被拒绝（not home yet）`——不让人推了再吃一个错误。
 
-## 鸿蒙特有项
-
-| 项 | 做法 |
-|---|---|
-| 网络权限 | `module.json5` → `requestPermissions`: `ohos.permission.INTERNET`；mDNS/局域网发现按版本再补 |
-| 明文 HTTP | `module.json5` 的 `cleartextTrafficPermitted: true`（只对局域网；不要全局放开） |
-| BLE（M3） | `@ohos.bluetooth.ble`；服务/特征 UUID 用 `duck-ble/src/gatt.rs` 的 `6f5d2a10-…`（service）与 `6f5d2a11-…`（RPC，单特征双向）；附近设备权限按系统版本申请 |
-| 屏幕常亮 | `window.setWindowKeepScreenOn(true)` |
-| 安全区 | `expandSafeArea` + 横屏避开手势条 |
-| 后台 | 按「断链是常态」处理；回前台重连重订阅，不做保活 |
-| 分发 | 华为 AGC：实名认证 → 应用签名（.p7b/.cer/.p12）→ 内测/上架 AppGallery |
-
-## 下一步（M2）
-
-1. 探针（上表四项）→ 把结论写回本节。
-2. 定传输：`Web` 承载 vs 原生 WebRTC。
-3. 按原型实现驾驶页 + 状态胶囊 + 三按钮。
-4. 真机验收：8443 握手、10 Hz `robot.move`、`robot.stop`、断链 deadman 显示。
+`window.DuckDiag` 是留给现场排查的只读入口（`state()` / `raw(method)` / `trail()` / `bleScan()`），
+不提供任何发命令的捷径。
 
 ## 不要做
 
 - 不要为遥控走 BLE：`btd/src/route.rs` 明确拒绝驾驶类调用，且有测试钉死。
-- 不要把 `Tauri` 当跨端方案：鸿蒙没有后端。
+- 不要把 Tauri 当跨端方案：鸿蒙没有后端（官方 App 是 Tauri 2，其仓库私有）。
+- 不要把 `setWebDebuggingAccess(true)` 带到发布包。

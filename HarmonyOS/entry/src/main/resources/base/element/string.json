@@ -1,0 +1,5 @@
+{ "string": [
+  { "name": "app_name", "value": "Microduck" },
+  { "name": "module_desc", "value": "Microduck BLE and WebRTC probe" },
+  { "name": "reason_bluetooth", "value": "Scan for the robot and hand it a wifi network" }
+] }

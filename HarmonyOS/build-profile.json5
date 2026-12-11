@@ -1,0 +1,28 @@
+// 签名材料只在本机：证书、p12、口令都不进仓库（见 .gitignore 的 .sign/）。
+// 换一台机器构建时，用 DevEco 的 File -> Project Structure -> Signing Configs 自动签名，
+// 或把下面四个值换成本机的 certpath / storeFile / keyPassword / storePassword。
+{
+  "app": {
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "<your .cer>",
+          "keyAlias": "debugKey",
+          "keyPassword": "<your key password>",
+          "profile": "<your .p7b>",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "<your .p12>",
+          "storePassword": "<your store password>"
+        }
+      }
+    ],
+    "products": [
+      { "name": "default", "signingConfig": "default", "compileSdkVersion": "26.0.0", "compatibleSdkVersion": "26.0.0", "targetSdkVersion": "26.0.0", "runtimeOS": "OpenHarmony" }
+    ]
+  },
+  "modules": [
+    { "name": "entry", "srcPath": "./entry", "targets": [ { "name": "default", "applyToProducts": ["default"] } ] }
+  ]
+}

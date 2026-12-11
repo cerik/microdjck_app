@@ -208,3 +208,22 @@ ble_scanning → ble_connecting → ble_bonding → ble_authenticating → provi
 6. 两台机器人在同一房间：列表不串号（名字 + IP + 弱信号都正确）。
 7. 开启 `--require-pairing` 后，未 bond 的手机写入被拒，UI 提示「先配对」。
 8. 配网过程中拔掉机器人电源再上电：App 能重新扫到并继续。
+
+## 9. 实测：HarmonyOS（ArkWeb）这一侧的边界
+
+2026-12-11 在 HUAWEI Mate 80 Pro（HarmonyOS 7.0.0.111）+ 0.24.1 上实测，结论分两半：
+
+| 环节 | 结果 | 备注 |
+|---|---|---|
+| 扫描 + 广播解析（名字 / IPv4 / RSSI） | ✅ | `startBLEScan([], options)` 回 `401 Invalid parameter`，必须带 `{ serviceUuid }` 过滤器 |
+| GATT 连接 | ✅ 有条件 | **连接期间必须保持扫描**；扫描一停就按 public 地址去连，`state` 卡在 CONNECTING，机器人侧连 HCI 事件都没有 |
+| 服务发现 `getServices()` | ❌ `2900099 Operation failed` | 同一时刻 Windows/bleak 能枚举出完整服务表；`hcitool con` 显示链路在、且是 `AUTH ENCRYPT` |
+| `ACCESS_BLUETOOTH` | 需运行时申请 | 未授予时扫描回 `201 Permission denied`；`atm perm -g -i <tokenId> -p ohos.permission.ACCESS_BLUETOOTH` 可命令行授予（仅 debug 包） |
+
+由此，**广播里的 IPv4 是 HarmonyOS 侧最可靠的那条信息**：扫到就能直接走 8443，所以 App 的
+配网页保留「用这个 IP 连接（跳过蓝牙）」这条路。详细证据与复现见
+[`../../HarmonyOS/README.md`](../../HarmonyOS/README.md) 的「已知问题」。
+
+另外发现机器人侧一处：`btd` 某次重启后会「进程在、日志停在启动、广告不再发」
+（`btmgmt info` 的 current settings 里没有 `advertising`）；`systemctl restart btd` 后立即恢复，
+并打出 `serving BLE adapter` / `GATT application registered`。排查「扫不到 / 连不上」时先确认这两行在不在。

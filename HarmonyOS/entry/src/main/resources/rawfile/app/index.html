@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="color-scheme" content="dark">
+<title>Microduck</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="has-tab" data-view="discover">
+
+<svg class="sprite" aria-hidden="true">
+  <defs>
+    <linearGradient id="gDuck" x1="0" y1="0" x2=".3" y2="1">
+      <stop offset="0" stop-color="#FFDE72"/><stop offset=".5" stop-color="#FFC53D"/><stop offset="1" stop-color="#E49A0B"/>
+    </linearGradient>
+  </defs>
+  <symbol id="i-duck" viewBox="0 0 24 24">
+    <circle cx="11" cy="12" r="6.4" fill="url(#gDuck)" stroke="none"/>
+    <circle cx="12.6" cy="7" r="4" fill="url(#gDuck)" stroke="none"/>
+    <path d="M16.4 7.2c2.2 0 3.6.6 3.9 1.4.3.8-.9 1.5-2.9 1.5-.9 0-1.6-.2-2-.5l1-2.4Z" fill="#F08C00" stroke="none"/>
+    <circle cx="13.4" cy="6.2" r=".8" fill="#1A1305" stroke="none"/>
+  </symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M10 6l6 6-6 6"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.5l8.5 15H3.5L12 4.5Z"/><path d="M12 10v4M12 17h.01"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-joy" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="11" rx="4"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9L12 3.5Z"/><path d="M18.5 16.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12.5h3.5l2-5 3 10 2.5-6 1.7 3H21"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M4.9 7.9l1.9 1.1M17.2 15l1.9 1.1M4.9 16.1l1.9-1.1M17.2 9l1.9-1.1"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M3.5 9a13 13 0 0 1 17 0M6.5 12.5a9 9 0 0 1 11 0M9.5 16a5 5 0 0 1 5 0"/><circle cx="12" cy="19" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-bt" viewBox="0 0 24 24"><path d="M9 6.5l6 5-6 5M15 6.5l-6 11"/><path d="M9 6.5V17.5"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8.5h3L8.5 6.5h7L17 8.5h3V18H4V8.5Z"/><circle cx="12" cy="13" r="3.2"/></symbol>
+  <symbol id="i-temp" viewBox="0 0 24 24"><path d="M10 13.5V5a2 2 0 1 1 4 0v8.5a4.5 4.5 0 1 1-4 0Z"/><path d="M12 10v5"/></symbol>
+  <symbol id="i-battery" viewBox="0 0 24 24"><rect x="3" y="8" width="15" height="8" rx="2"/><path d="M20.5 11v2"/><path d="M5.5 10.5h4v3h-4z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4.5V9h-4.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3Z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-log" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5V4Z"/><path d="M8 9h6M8 12.5h8M8 16h5"/></symbol>
+  <symbol id="i-updown" viewBox="0 0 24 24"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.4 3.8 5.3 3.8 8.5S14.5 18.1 12 20.5c-2.5-2.4-3.8-5.3-3.8-8.5S9.5 5.9 12 3.5Z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5v-13Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4H4Z"/><path d="M16 9a4 4 0 0 1 0 6"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 1 0-5.7l3-3a4 4 0 0 1 5.7 5.7l-1.6 1.6"/><path d="M14 10a4 4 0 0 1 0 5.7l-3 3a4 4 0 0 1-5.7-5.7l1.6-1.6"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 9V5.5h4M20 9V5.5h-4M4 15v3.5h4M20 15v3.5h-4"/><path d="M8 12h8"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 4v7"/><path d="M7.5 7a6.5 6.5 0 1 0 9 0"/></symbol>
+</svg>
+
+<!-- ── 01 发现 ─────────────────────────────────────────────── -->
+<main class="page on" id="page-discover">
+  <div class="pbody">
+    <div class="brandrow">
+      <div class="avatar"><svg><use href="#i-duck"/></svg></div>
+      <div class="brandtext">
+        <b>Microduck</b>
+        <span id="brandSub">正在读取蓝牙状态…</span>
+      </div>
+      <button class="iconbtn" id="btnRescan" aria-label="重新扫描">
+        <svg class="ic"><use href="#i-scan"/></svg><span class="live"></span>
+      </button>
+    </div>
+
+    <div class="scanline" id="scanLine"><span class="live"></span><span id="scanText">正在扫描附近 · BLE 广播读取 IPv4</span></div>
+
+    <div class="secrow"><h2>上次连接</h2><span class="more" id="lastSeen">—</span></div>
+    <div id="lastCard"></div>
+
+    <div class="secrow"><h2>附近</h2><span class="more" id="nearCount">—</span></div>
+    <div class="rlist" id="nearList"></div>
+
+    <div class="card manual">
+      <label for="manualIp">手动输入 IP（不依赖蓝牙与 mDNS）</label>
+      <div class="row">
+        <input id="manualIp" type="text" inputmode="decimal" placeholder="192.168.3.182" autocomplete="off" spellcheck="false">
+        <button class="btn primary" id="btnManual">连接</button>
+      </div>
+    </div>
+
+    <div class="inlinehint">
+      <svg class="ic"><use href="#i-shield"/></svg>
+      <span>配网与更新只走蓝牙，驾驶只走 Wi-Fi 8443。机器人未站稳时 <b>robot.move</b> 会被拒绝，界面会原样显示原因。</span>
+    </div>
+  </div>
+</main>
+
+<!-- ── 02 配网（仅 BLE） ──────────────────────────────────── -->
+<main class="page" id="page-provision">
+  <div class="pbody">
+    <div class="phdr">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0">
+        <button class="backbtn" id="provBack"><svg class="ic"><use href="#i-back"/></svg></button>
+        <div class="ptitle"><h1 style="font-size:16px">蓝牙配网</h1><p id="provSub">选择机器人</p></div>
+      </div>
+      <span class="pill" id="provState"><i class="dot"></i>未连接</span>
+    </div>
+
+    <div class="steps" id="provSteps">
+      <div class="st on" data-step="1"><i>1</i><b>配对</b></div>
+      <div class="line"></div>
+      <div class="st" data-step="2"><i>2</i><b>认证</b></div>
+      <div class="line"></div>
+      <div class="st" data-step="3"><i>3</i><b>选网</b></div>
+      <div class="line"></div>
+      <div class="st" data-step="4"><i>4</i><b>连接</b></div>
+    </div>
+
+    <div id="provBody"></div>
+
+    <div class="inlinehint">
+      <svg class="ic"><use href="#i-lock"/></svg>
+      <span>Wi-Fi 密码只走蓝牙，不经过云端。配网成功后请断开蓝牙，改走 8443 驾驶。</span>
+    </div>
+  </div>
+</main>
+
+<!-- ── 03 驾驶（横屏） ────────────────────────────────────── -->
+<main class="page" id="page-drive">
+  <div class="drive-stage">
+    <video id="cam" autoplay muted playsinline></video>
+    <img id="snap" alt="">
+    <div class="testpat" id="testPat">无摄像头 · 测试图<br><span class="mono" id="testPatNote">[media] source = "test"</span></div>
+    <div class="vignette"></div>
+    <div class="hud"><i></i><i></i><i></i><i></i></div>
+
+    <div class="dtop">
+      <button class="dback" id="driveBack"><svg class="ic"><use href="#i-back"/></svg></button>
+      <div class="dwho">
+        <b id="driveName">—</b>
+        <span class="mono" id="driveAddr">—</span>
+      </div>
+      <div class="dactions">
+        <button class="dact" id="btnHome"><svg class="ic"><use href="#i-power"/></svg>站起来</button>
+        <button class="dact" id="btnSkills"><svg class="ic"><use href="#i-spark"/></svg>技能</button>
+      </div>
+      <div class="dright">
+        <span class="pill ok" id="channelPill" style="background:rgba(10,14,18,.62)"><i class="dot"></i>channel ok</span>
+        <button class="stopbtn" id="btnStop"><svg class="ic"><use href="#i-stop"/></svg>STOP</button>
+      </div>
+    </div>
+
+    <div class="dpills">
+      <span class="pill" id="pillBus"><svg class="ic"><use href="#i-pulse"/></svg>bus —</span>
+      <span class="pill" id="pillVolt"><svg class="ic"><use href="#i-battery"/></svg>— V</span>
+      <span class="pill" id="pillTemp"><svg class="ic"><use href="#i-temp"/></svg>—°C</span>
+      <span class="pill" id="pillRtt"><i class="dot"></i>rtt —</span>
+    </div>
+    <span class="vbadge off" id="vbadge"><i></i>等待视频</span>
+
+    <div class="dbanner" id="driveBanner"><svg class="ic"><use href="#i-alert"/></svg><div id="driveBannerText"></div></div>
+
+    <div class="pads">
+      <div class="padwrap">
+        <div class="pad" id="padMove">
+          <span class="cap up">前</span><span class="cap down">后</span><span class="cap left">左</span><span class="cap right">右</span>
+          <div class="knob" id="knobMove"></div>
+        </div>
+        <span class="padlabel">移动 · vx / vy</span>
+      </div>
+      <div class="padwrap">
+        <div class="pad turn" id="padTurn">
+          <span class="cap up">左转</span><span class="cap down">右转</span>
+          <div class="knob" id="knobTurn"></div>
+        </div>
+        <span class="padlabel">自转 · vyaw</span>
+      </div>
+    </div>
+
+    <div class="dreadout">
+      <b id="roVx">vx 0.00</b><span>·</span><span id="roVy">vy 0.00</span><span>·</span><b id="roVyaw">vyaw 0.00</b><span>·</span><span>10 Hz · deadman 500 ms</span>
+    </div>
+  </div>
+</main>
+
+<!-- ── 04 健康 ─────────────────────────────────────────────── -->
+<main class="page" id="page-health">
+  <div class="pbody">
+    <div class="phdr">
+      <div class="ptitle"><h1>健康</h1><p id="healthSub">— · 2 s 刷新</p></div>
+      <div class="hacts">
+        <span class="pill" id="healthBusPill"><i class="dot"></i>—</span>
+        <button class="iconbtn" id="btnHealthRefresh"><svg class="ic"><use href="#i-refresh"/></svg></button>
+      </div>
+    </div>
+
+    <div class="summary card">
+      <div class="ring" id="healthRing"><div class="rin"><b id="ringValue">—</b><span>关节在线</span></div></div>
+      <div class="sgrid">
+        <div><span>电池</span><b id="sBattery">—</b></div>
+        <div><span>板温</span><b id="sTemp">—</b></div>
+        <div><span>控制环</span><b id="sLoop">—</b></div>
+        <div><span>控制 RTT</span><b id="sRtt">—</b></div>
+      </div>
+    </div>
+
+    <div id="healthBanner"></div>
+
+    <div class="secrow"><h2>舵机总线</h2><span class="more" id="servoMore">—</span></div>
+    <div class="servo card" id="servoRows"></div>
+
+    <div class="secrow"><h2>子系统</h2><span class="more" id="healthWhen">—</span></div>
+    <div class="sysrows card" id="sysRows"></div>
+
+    <div class="evcard card" id="evCard"></div>
+  </div>
+</main>
+
+<!-- ── 05 技能 ─────────────────────────────────────────────── -->
+<main class="page" id="page-skills">
+  <div class="pbody">
+    <div class="phdr">
+      <div class="ptitle"><h1>技能</h1><p id="skillsSub">robot.skills</p></div>
+      <div class="hacts">
+        <button class="iconbtn" id="btnSkillsRefresh"><svg class="ic"><use href="#i-refresh"/></svg></button>
+      </div>
+    </div>
+    <div class="catrow" id="catRow">
+      <button class="cat on" data-cat="all">全部</button>
+      <button class="cat" data-cat="table">策略表</button>
+      <button class="cat" data-cat="builtin">内置</button>
+    </div>
+    <div id="runningCard"></div>
+    <div class="skillgrid" id="skillGrid"></div>
+    <div class="policy card">
+      <span class="pico"><svg class="ic"><use href="#i-spark"/></svg></span>
+      <div class="pmeta"><b>策略库</b><small id="policyNote">robot.policies · 只读</small></div>
+    </div>
+    <div class="skillnote" id="skillsNote">执行中随时按 <b>STOP</b>；未站稳时 <b>robot.do — not home yet</b> 会原样透出。</div>
+  </div>
+</main>
+
+<!-- ── 06 设置 ─────────────────────────────────────────────── -->
+<main class="page" id="page-settings">
+  <div class="pbody">
+    <div class="phdr">
+      <div class="ptitle"><h1>设置</h1><p id="settingsSub">当前会话</p></div>
+      <span class="pill" id="pairPill"><svg class="ic"><use href="#i-shield"/></svg>—</span>
+    </div>
+
+    <div class="profile card">
+      <div class="avatar lg"><svg><use href="#i-duck"/></svg></div>
+      <div class="pmeta">
+        <b id="setName">—</b>
+        <small class="mono" id="setAddr">—</small>
+        <div class="ptags"><span class="pill" id="setNet">—</span><span class="pill" id="setApi">—</span></div>
+      </div>
+      <div class="pbat"><b id="setBat">—</b><small id="setVolt">—</small></div>
+    </div>
+
+    <div class="setsec">
+      <div class="secrow"><h2>连接</h2></div>
+      <div class="setlist">
+        <button class="setrow" id="rowWifi">
+          <span class="setico"><svg class="ic"><use href="#i-wifi"/></svg></span>
+          <div class="setmeta"><b>更换 Wi-Fi</b><small id="rowWifiSub">需要蓝牙配网</small></div>
+          <span class="setright lock"><svg class="ic"><use href="#i-lock"/></svg>需要蓝牙</span>
+          <svg class="ic" style="width:14px;height:14px;color:#596571"><use href="#i-chev"/></svg>
+        </button>
+        <button class="setrow" id="rowBt">
+          <span class="setico"><svg class="ic"><use href="#i-bt"/></svg></span>
+          <div class="setmeta"><b>蓝牙配对</b><small id="rowBtSub">扫描 → 配对 → 认证</small></div>
+          <span class="setright" id="rowBtState">未连接</span>
+          <svg class="ic" style="width:14px;height:14px;color:#596571"><use href="#i-chev"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="setsec">
+      <div class="secrow"><h2>驾驶</h2></div>
+      <div class="setlist">
+        <button class="setrow" id="rowSingle">
+          <span class="setico"><svg class="ic"><use href="#i-joy"/></svg></span>
+          <div class="setmeta"><b>单摇杆模式</b><small>左摇杆斜推 = 边走边转（隐藏右摇杆）</small></div>
+          <span class="toggle" id="tgSingle"></span>
+        </button>
+        <button class="setrow" id="rowStats">
+          <span class="setico"><svg class="ic"><use href="#i-cam"/></svg></span>
+          <div class="setmeta"><b>显示视频统计</b><small id="rowStatsSub">分辨率 · fps · 编码 · rtt</small></div>
+          <span class="toggle on" id="tgStats"></span>
+        </button>
+      </div>
+    </div>
+
+    <div class="setsec">
+      <div class="secrow"><h2>系统</h2></div>
+      <div class="setlist">
+        <button class="setrow" id="rowUpdate">
+          <span class="setico"><svg class="ic"><use href="#i-updown"/></svg></span>
+          <div class="setmeta"><b>应用更新</b><small id="rowUpdateSub">机器人固件更新只走蓝牙</small></div>
+          <span class="setright"><svg class="ic"><use href="#i-lock"/></svg>需要蓝牙</span>
+        </button>
+        <button class="setrow" id="rowLogs">
+          <span class="setico"><svg class="ic"><use href="#i-log"/></svg></span>
+          <div class="setmeta"><b>系统日志</b><small>system.logs · 最近 40 行</small></div>
+          <svg class="ic" style="width:14px;height:14px;color:#596571"><use href="#i-chev"/></svg>
+        </button>
+        <button class="setrow" id="rowReboot">
+          <span class="setico"><svg class="ic"><use href="#i-refresh"/></svg></span>
+          <div class="setmeta"><b>重启机器人</b><small>system.reboot · 约 20 秒</small></div>
+          <svg class="ic" style="width:14px;height:14px;color:#596571"><use href="#i-chev"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="setsec">
+      <div class="secrow"><h2>更多</h2></div>
+      <div class="setlist">
+        <button class="setrow" id="rowDiag">
+          <span class="setico"><svg class="ic"><use href="#i-link"/></svg></span>
+          <div class="setmeta"><b>连接诊断</b><small>四步连接链 · 原始错误</small></div>
+          <svg class="ic" style="width:14px;height:14px;color:#596571"><use href="#i-chev"/></svg>
+        </button>
+        <button class="setrow" id="rowAbout">
+          <span class="setico"><svg class="ic"><use href="#i-globe"/></svg></span>
+          <div class="setmeta"><b>关于 Microduck</b><small id="aboutSub">版本 —</small></div>
+          <svg class="ic" style="width:14px;height:14px;color:#596571"><use href="#i-chev"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="setfoot"><span>App <b id="footApp">—</b></span><span id="footRobot">机器人 —</span></div>
+  </div>
+</main>
+
+<!-- ── 底栏 ───────────────────────────────────────────────── -->
+<nav class="tabbar" id="tabbar">
+  <button class="tab active" data-tab="discover"><svg class="ic"><use href="#i-bot"/></svg><span>机器人</span></button>
+  <button class="tab" data-tab="skills"><svg class="ic"><use href="#i-spark"/></svg><span>技能</span></button>
+  <button class="tab drive" data-tab="drive"><span class="drivebtn"><svg class="ic"><use href="#i-joy"/></svg></span><span>驾驶</span></button>
+  <button class="tab" data-tab="health"><svg class="ic"><use href="#i-pulse"/></svg><span>健康</span></button>
+  <button class="tab" data-tab="settings"><svg class="ic"><use href="#i-gear"/></svg><span>设置</span></button>
+</nav>
+
+<!-- ── 07 连接失败 / 快照 ─────────────────────────────────── -->
+<div class="overlay" id="failSheet">
+  <div class="scrim"></div>
+  <div class="sheet">
+    <div class="grab"></div>
+    <div class="shhead">
+      <span class="sherrorico"><svg class="ic"><use href="#i-alert"/></svg></span>
+      <div class="shmeta">
+        <h3 id="failTitle">控制通道未建立</h3>
+        <p class="mono" id="failWhere">—</p>
+      </div>
+      <button class="shclose" id="failClose"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="csteps" id="failSteps"></div>
+    <div class="errbox">
+      <b id="failReason">—</b>
+      <p id="failExplain">—</p>
+    </div>
+    <div class="shbtns">
+      <button class="btn primary" id="failSnap"><svg class="ic"><use href="#i-cam"/></svg>以快照模式查看</button>
+      <div class="shrow">
+        <button class="btn ghost" id="failRetry"><svg class="ic"><use href="#i-refresh"/></svg>重试</button>
+        <button class="btn ghost" id="failPick"><svg class="ic"><use href="#i-server"/></svg>换个地址</button>
+      </div>
+    </div>
+    <div class="shnote">快照模式只有画面，摇杆禁用；8443 恢复后可立即切回驾驶。</div>
+  </div>
+</div>
+
+<!-- ── 诊断 / 确认 通用弹层 ───────────────────────────────── -->
+<div class="overlay" id="infoSheet">
+  <div class="scrim" data-close="infoSheet"></div>
+  <div class="sheet">
+    <div class="grab"></div>
+    <div class="shhead">
+      <span class="sherrorico" style="background:rgba(255,197,61,.12);border-color:rgba(255,197,61,.3);color:#FFD873"><svg class="ic"><use href="#i-shield"/></svg></span>
+      <div class="shmeta">
+        <h3 id="infoTitle">—</h3>
+        <p id="infoSub">—</p>
+      </div>
+      <button class="shclose" data-close="infoSheet"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
+    <div id="infoBody"></div>
+    <div class="shbtns" id="infoBtns"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

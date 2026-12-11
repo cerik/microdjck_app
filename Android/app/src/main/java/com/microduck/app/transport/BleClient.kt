@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
@@ -300,31 +301,23 @@ class BleClient(
         }
     }
 
-    /** Poll for `bondState` rather than listening for the broadcast: fewer moving parts, and a
-     *  bond either completes within a couple of seconds or never will. */
+    /** Wait for the bond, but never *fail* on the bond state alone.
+     *
+     * `bondState` is a hint, not a prerequisite. HarmonyOS reports `BOND_NONE` for several
+     * seconds after the SMP exchange has already succeeded on the robot, and a client that
+     * treats the first `BOND_NONE` as failure gives up on a link that is in fact encrypted —
+     * which is exactly the "connecting… then failed" the phone showed. So: poll for up to 10 s,
+     * then go on to service discovery regardless. If the link really is unencrypted, the first
+     * write is refused with 0x05/0x0F and the message says so, which is a truthful answer
+     * rather than a guess.
+     */
     private fun waitForBond(g: BluetoothGatt, device: BluetoothDevice, attempt: Int) {
-        if (attempt > 40) {
-            main.post {
-                listener.onState(
-                    BleState.Failed("配对 20 秒未完成——这台手机的 Android 容器可能不允许发起绑定"),
-                )
-            }
-            return
-        }
         main.postDelayed({
-            when (device.bondState) {
-                BluetoothDevice.BOND_BONDED -> {
-                    bonded = true
-                    g.discoverServices()
-                }
-                BluetoothDevice.BOND_NONE -> {
-                    if (attempt > 2) {
-                        main.post { listener.onState(BleState.Failed("配对失败：系统未建立绑定")) }
-                    } else {
-                        waitForBond(g, device, attempt + 1)
-                    }
-                }
-                else -> waitForBond(g, device, attempt + 1)
+            if (device.bondState == BluetoothDevice.BOND_BONDED) bonded = true
+            if (bonded || attempt >= 20) {
+                g.discoverServices()
+            } else {
+                waitForBond(g, device, attempt + 1)
             }
         }, 500)
     }
@@ -383,20 +376,42 @@ class BleClient(
         val characteristic = rpc ?: return
         val next = queue.pollFirst() ?: return
         writing = true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            g.writeCharacteristic(
-                characteristic,
-                next,
-                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-            @Suppress("DEPRECATION")
-            characteristic.value = next
-            @Suppress("DEPRECATION")
-            g.writeCharacteristic(characteristic)
+
+        // A characteristic advertises `PROPERTY_WRITE`, `PROPERTY_WRITE_NO_RESPONSE`, or both,
+        // and asking for the wrong one is refused *without* an error callback — the write simply
+        // never happens and the queue stops. That is a silent 12-second timeout that reads
+        // exactly like a wrong PIN, which is how it presented: bond fine, notifications fine,
+        // `btd` logging "mtu is the floor until the first write".
+        //
+        // So: try the acknowledged write, fall back to the unacknowledged one, and only then
+        // give up — with a sentence rather than a timeout.
+        // `writeCharacteristic(char, bytes, type)` returns an int from API 33 and a boolean
+        // before it, so both are normalised here.
+        fun write(type: Int): Boolean =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                g.writeCharacteristic(characteristic, next, type) == BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                characteristic.writeType = type
+                @Suppress("DEPRECATION")
+                characteristic.value = next
+                @Suppress("DEPRECATION")
+                g.writeCharacteristic(characteristic)
+            }
+
+        if (write(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)) return
+
+        if (!write(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)) {
+            writing = false
+            pending.clear()
+            main.post {
+                listener.onState(BleState.Failed("这台机器人不接受写入：特征不支持 WRITE"))
+            }
+            return
         }
+        // No callback arrives for a write-without-response, so the queue is advanced by hand.
+        writing = false
+        main.postDelayed({ pump() }, 30)
     }
 
     fun call(method: String, params: JSONObject = JSONObject(), callback: (RpcResult) -> Unit) {

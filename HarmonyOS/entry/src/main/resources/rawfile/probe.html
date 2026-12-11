@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>M0 探针 · Microduck</title>
+<style>
+  :root{
+    --bg:#080b0e; --card:#12171d; --card2:#1a212a; --stroke:rgba(255,255,255,.1);
+    --text:#eef2f6; --dim:#93a0ae; --accent:#ffc53d; --ok:#3ddc84; --warn:#ffb020; --bad:#ff5f57;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;padding:18px;background:var(--bg);color:var(--text);
+    font:14px/1.55 system-ui,-apple-system,"HarmonyOS Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+  }
+  h1{font-size:18px;margin:0 0 4px}
+  .sub{color:var(--dim);font-size:12px;margin:0 0 14px}
+  .card{background:var(--card);border:1px solid var(--stroke);border-radius:14px;padding:14px;margin-bottom:12px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  input{
+    flex:1 1 180px;min-width:150px;padding:11px 12px;border-radius:11px;
+    background:#0c1116;border:1px solid var(--stroke);color:var(--text);font-size:14px;font-family:inherit;
+  }
+  button{
+    padding:11px 16px;border-radius:11px;border:1px solid var(--stroke);cursor:pointer;
+    background:var(--card2);color:var(--text);font-size:14px;font-family:inherit;
+  }
+  button.primary{background:rgba(255,197,61,.16);border-color:rgba(255,197,61,.55);color:#ffd873;font-weight:600}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  td,th{padding:7px 4px;border-bottom:1px solid rgba(255,255,255,.06);text-align:left;vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:12px}
+  td.k{color:var(--dim);width:44%}
+  .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.02em}
+  .pass{background:rgba(61,220,132,.14);color:#8ef0b6;border:1px solid rgba(61,220,132,.4)}
+  .fail{background:rgba(255,95,87,.14);color:#ffb3ae;border:1px solid rgba(255,95,87,.4)}
+  .skip{background:rgba(255,255,255,.06);color:var(--dim);border:1px solid var(--stroke)}
+  .wait{background:rgba(255,176,32,.12);color:#ffd08a;border:1px solid rgba(255,176,32,.35)}
+  h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:0 0 8px}
+  #log{
+    background:#0a0e13;border:1px solid var(--stroke);border-radius:11px;padding:10px;
+    max-height:230px;overflow:auto;font:11.5px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c4cf;
+    white-space:pre-wrap;word-break:break-all;
+  }
+  #log .t{color:#5d6b79}
+  #log .ok{color:#8ef0b6}
+  #log .bad{color:#ff9d97}
+  #json{width:100%;height:170px;background:#0a0e13;border:1px solid var(--stroke);border-radius:11px;
+        color:#cfe0ee;padding:10px;font:11.5px/1.55 ui-monospace,Consolas,monospace;resize:vertical}
+  .verdict{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+  .v{display:flex;align-items:center;gap:7px;padding:8px 11px;border-radius:11px;background:var(--card2);border:1px solid var(--stroke);font-size:12.5px}
+  video{width:100%;max-height:180px;background:#000;border-radius:10px;margin-top:8px}
+  .hint{color:var(--dim);font-size:12px;margin:8px 0 0;word-break:break-all}
+  code{font-family:ui-monospace,Consolas,monospace;color:#ffd873}
+</style>
+</head>
+<body>
+
+<h1>M0 探针 · Microduck</h1>
+<p class="sub">在目标设备上打开本页 → 填机器人 IP → 运行。判据：<b>H.264 视频 + datachannel 控制</b>能不能通。</p>
+
+<div class="card">
+  <div class="row">
+    <input id="ip" value="192.168.0.9" inputmode="decimal" aria-label="机器人 IP">
+    <button class="primary" id="run">运行探针</button>
+    <button id="copy">复制结果 JSON</button>
+  </div>
+  <p class="hint" id="ua"></p>
+</div>
+
+<div class="card">
+  <h2>判定</h2>
+  <div class="verdict">
+    <span class="v">视频 <span class="pill wait" id="v-video">未测</span></span>
+    <span class="v">控制 <span class="pill wait" id="v-control">未测</span></span>
+    <span class="v">H.264 解码 <span class="pill wait" id="v-h264">未测</span></span>
+    <span class="v">WebRTC API <span class="pill wait" id="v-api">未测</span></span>
+  </div>
+  <video id="video" autoplay muted playsinline></video>
+</div>
+
+<div class="card">
+  <h2>能力（本页自检，不需要机器人）</h2>
+  <table><tbody id="caps"></tbody></table>
+</div>
+
+<div class="card">
+  <h2>过程</h2>
+  <div id="log"></div>
+</div>
+
+<div class="card">
+  <h2>结果（贴回 M0 报告）</h2>
+  <textarea id="json" readonly spellcheck="false"></textarea>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  const logEl = $("#log");
+  const t0 = performance.now();
+
+  const result = {
+    probe: "microduck-m0/1",
+    started_at: new Date().toISOString(),
+    user_agent: navigator.userAgent,
+    robot: null,
+    steps: [],
+    caps: {},
+    video: null,
+    rpc: [],
+    verdict: {},
+    errors: []
+  };
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  function log(kind, msg) {
+    const ms = String(Math.round(performance.now() - t0)).padStart(5, " ");
+    const line = document.createElement("div");
+    line.innerHTML = `<span class="t">${ms}ms</span> <span class="${kind}">${escapeHtml(msg)}</span>`;
+    logEl.append(line);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function step(name, detail, ok) {
+    result.steps.push({ at_ms: Math.round(performance.now() - t0), name, ok: ok !== false, detail: detail === undefined ? null : detail });
+  }
+  function setVerdict(key, state, text) {
+    result.verdict[key] = { state, text };
+    const el = $("#v-" + key);
+    el.className = "pill " + (state === "pass" ? "pass" : state === "fail" ? "fail" : state === "wait" ? "wait" : "skip");
+    el.textContent = text;
+  }
+  function updateJson() { $("#json").value = JSON.stringify(result, null, 2); }
+  function renderCaps() {
+    const rows = Object.keys(result.caps).map(k => {
+      const v = result.caps[k];
+      const ok = v === true || (typeof v === "string" && v.length > 0 && v !== "null");
+      const pill = v === null ? `<span class="pill skip">n/a</span>`
+        : ok ? `<span class="pill pass">yes</span>` : `<span class="pill fail">no</span>`;
+      const shown = typeof v === "string" && v !== result.caps.userAgent
+        ? ` <code>${escapeHtml(v.slice(0, 140))}</code>` : "";
+      return `<tr><td class="k">${escapeHtml(k)}</td><td>${pill}${shown}</td></tr>`;
+    }).join("");
+    $("#caps").innerHTML = rows;
+    updateJson();
+  }
+
+  /* ---------------- 能力自检 ---------------- */
+  function probeCaps() {
+    const c = {};
+    c.userAgent = navigator.userAgent;
+    c["secure context"] = window.isSecureContext;
+    c["RTCPeerConnection"] = typeof RTCPeerConnection === "function";
+    c["createDataChannel"] = !!(window.RTCPeerConnection && RTCPeerConnection.prototype.createDataChannel);
+    c["WebSocket"] = typeof WebSocket === "function";
+    c["navigator.onLine"] = navigator.onLine;
+
+    let h264 = null, codecs = null;
+    try {
+      const caps = RTCRtpReceiver.getCapabilities ? RTCRtpReceiver.getCapabilities("video") : null;
+      const list = (caps && caps.codecs) || [];
+      codecs = list.map(x => x.mimeType).filter((v, i, a) => a.indexOf(v) === i);
+      const h = list.filter(x => /H264/i.test(x.mimeType));
+      h264 = h.length ? h.map(x => x.mimeType + (x.sdpFmtpLine ? " (" + x.sdpFmtpLine + ")" : "")).join(" | ") : null;
+    } catch (e) {
+      result.errors.push({ key: "caps", msg: "getCapabilities: " + e.message });
+    }
+    c["video codecs (rtp)"] = codecs ? codecs.join(", ") : null;
+    c["H.264 decode (rtp)"] = h264;
+
+    let mse = null;
+    try {
+      if (window.MediaSource && MediaSource.isTypeSupported) {
+        mse = ['video/mp4; codecs="avc1.42E01F"', 'video/mp4; codecs="avc1.42E01E"']
+          .filter(t => MediaSource.isTypeSupported(t)).join(" ; ") || null;
+      }
+    } catch (e) { mse = null; }
+    c["H.264 baseline 3.1 (MSE)"] = mse;
+
+    result.caps = c;
+    setVerdict("api", c.RTCPeerConnection ? "pass" : "fail", c.RTCPeerConnection ? "OK" : "缺失");
+    setVerdict("h264", (h264 || mse) ? "pass" : "fail", h264 ? "支持" : (mse ? "仅 MSE" : "不支持"));
+    renderCaps();
+  }
+
+  /* ---------------- 工具 ---------------- */
+  function withTimeout(promise, ms, label) {
+    return Promise.race([
+      promise,
+      new Promise((_, rej) => setTimeout(() => rej(new Error(label + " 超时（" + ms + "ms）")), ms))
+    ]);
+  }
+  const STEP_TIMEOUT = 12000;
+
+  /* ---------------- 主流程 ---------------- */
+  async function run() {
+    const ip = ($("#ip").value || "").trim();
+    if (!ip) { alert("先填机器人 IP"); return; }
+    result.robot = { ip, signalling: "ws://" + ip + ":8443" };
+    result.steps = []; result.rpc = []; result.errors = []; result.video = null;
+    setVerdict("video", "wait", "进行中");
+    setVerdict("control", "wait", "进行中");
+    $("#run").disabled = true;
+    logEl.innerHTML = "";
+    log("dim", "target " + result.robot.signalling);
+
+    let pc = null, ws = null, dc = null, sessionId = null;
+
+    try {
+      /* 1) 信令 */
+      ws = new WebSocket(result.robot.signalling);
+      await withTimeout(new Promise((res, rej) => {
+        ws.onopen = res;
+        ws.onerror = () => rej(new Error("8443 打不开：端口没监听 / 防火墙 / mediad 没起"));
+      }), STEP_TIMEOUT, "ws open");
+      step("ws-open");
+      log("ok", "✓ 信令已连上 " + result.robot.signalling);
+
+      const inbox = [];
+      const seen = [];
+      ws.onmessage = (ev) => {
+        let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+        seen.push(msg.type); inbox.push(msg);
+      };
+      const next = async (type) => {
+        const deadline = Date.now() + STEP_TIMEOUT;
+        while (Date.now() < deadline) {
+          const i = inbox.findIndex(m => m.type === type);
+          if (i >= 0) return inbox.splice(i, 1)[0];
+          await new Promise(r => setTimeout(r, 40));
+        }
+        throw new Error(type + " 没来；收到过：" + (seen.join(", ") || "（什么也没有）"));
+      };
+
+      await next("welcome");
+      step("welcome");
+      ws.send(JSON.stringify({ type: "list" }));
+      const list = await next("list");
+      const producers = list.producers || [];
+      step("list", { producers: producers.length, meta: (producers[0] && producers[0].meta) || null }, producers.length > 0);
+      if (!producers.length) throw new Error("没有 producer：mediad 管线没到 PLAYING，或 8443 不是这个机器人的");
+      const producer = producers[0];
+      result.robot.meta = producer.meta || null;
+      log("ok", "✓ producer " + String(producer.id).slice(0, 8) + " · " + JSON.stringify(producer.meta || {}));
+
+      ws.send(JSON.stringify({ type: "startSession", peerId: producer.id }));
+      const started = await next("sessionStarted");
+      sessionId = started.sessionId;
+      step("session-started");
+      log("dim", "session " + String(sessionId).slice(0, 8));
+
+      /* 2) PeerConnection（机器人发起 offer，客户端应答） */
+      pc = new RTCPeerConnection({ iceServers: [] });
+      let sawVideo = false;
+
+      pc.ontrack = (ev) => {
+        step("track", { kind: ev.track.kind });
+        log("ok", "✓ track " + ev.track.kind);
+        if (ev.track.kind === "video") {
+          sawVideo = true;
+          $("#video").srcObject = ev.streams[0] || new MediaStream([ev.track]);
+          $("#video").play().catch(() => {});
+        }
+      };
+      pc.onicecandidate = (ev) => {
+        if (!ev.candidate) return;
+        ws.send(JSON.stringify({
+          type: "peer", sessionId,
+          ice: { candidate: ev.candidate.candidate, sdpMLineIndex: ev.candidate.sdpMLineIndex }
+        }));
+      };
+      // 机器人创建 datachannel，客户端只接收（自己开一个会得到第二条、没人路由的通道）
+      pc.ondatachannel = (ev) => {
+        dc = ev.channel;
+        log("dim", "datachannel " + dc.label);
+        dc.onopen = () => { step("dc-open"); log("ok", "✓ 控制通道已打开（" + dc.label + "）"); };
+        dc.onclose = () => log("bad", "控制通道关闭");
+      };
+
+      const peer = await next("peer");
+      if (!peer.sdp || peer.sdp.type !== "offer") throw new Error("peer 消息里没有 offer");
+      step("offer");
+
+      const offerStr = JSON.stringify(peer.sdp);
+      const codecNames = (offerStr.match(/a=rtpmap:\d+ (H264|VP8|VP9|AV1)\/[0-9]+/g) || []).join(" , ");
+      const offerH264 = /H264/i.test(offerStr);
+      step("offer-codecs", { h264: offerH264, codecs: codecNames }, offerH264);
+      log(offerH264 ? "ok" : "bad", (offerH264 ? "✓" : "✗") + " offer 视频编码：" + (codecNames || "（没找到 rtpmap）"));
+
+      await pc.setRemoteDescription(peer.sdp);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      ws.send(JSON.stringify({ type: "peer", sessionId, sdp: { type: "answer", sdp: answer.sdp } }));
+      step("answer");
+      log("dim", "answer 已发出");
+
+      /* 3) 连接 + 控制通道 */
+      const tConn = performance.now();
+      await withTimeout(new Promise((res, rej) => {
+        const check = () => {
+          if (pc.connectionState === "connected") res();
+          else if (pc.connectionState === "failed") rej(new Error("ICE/DTLS failed：候选对打不通"));
+        };
+        pc.addEventListener("connectionstatechange", check);
+        check();
+      }), 15000, "ICE 连接");
+      step("connected", { ms: Math.round(performance.now() - tConn) });
+      log("ok", "✓ ICE/DTLS connected（" + Math.round(performance.now() - tConn) + "ms）");
+
+      await withTimeout(new Promise((res, rej) => {
+        const iv = setInterval(() => {
+          if (dc && dc.readyState === "open") { clearInterval(iv); res(); }
+        }, 50);
+        setTimeout(() => { clearInterval(iv); rej(new Error("控制通道没打开（datachannel 未建立）")); }, STEP_TIMEOUT);
+      }), STEP_TIMEOUT + 800, "datachannel");
+
+      /* 4) 视频真帧（不是只有 track） */
+      if (!sawVideo) log("bad", "注意：没收到 video track");
+      const tFrame = performance.now();
+      await withTimeout(new Promise((res, rej) => {
+        const iv = setInterval(async () => {
+          try {
+            const s = await pc.getStats();
+            let decoded = 0;
+            s.forEach(r => { if (r.type === "inbound-rtp" && r.kind === "video") decoded = r.framesDecoded || 0; });
+            if (decoded > 0) { clearInterval(iv); res(); }
+          } catch (e) { /* 继续等 */ }
+        }, 150);
+        setTimeout(() => { clearInterval(iv); rej(new Error("视频 10s 内没有解码出帧")); }, 10000);
+      }), 10500, "video frames");
+      step("video-frames", { ms: Math.round(performance.now() - tFrame) });
+      log("ok", "✓ 视频已解码（" + Math.round(performance.now() - tFrame) + "ms 后出帧）");
+      setVerdict("video", "pass", "通");
+
+      /* 5) 统计（fps 用两次采样差值算，部分引擎不给 framesPerSecond） */
+      const readVideo = async () => {
+        const s = await pc.getStats();
+        const codecById = new Map();
+        s.forEach(r => { if (r.type === "codec") codecById.set(r.id, r); });
+        const v = { codec: null, width: null, height: null, fps: null, bytes: null, decoded: 0, rtt_ms: null, dtls: null };
+        s.forEach(r => {
+          if (r.type === "inbound-rtp" && r.kind === "video") {
+            v.width = r.frameWidth; v.height = r.frameHeight;
+            v.fps = r.framesPerSecond === undefined ? null : r.framesPerSecond;
+            v.bytes = r.bytesReceived;
+            v.decoded = r.framesDecoded || 0;
+            const c = codecById.get(r.codecId);
+            v.codec = c ? c.mimeType : null;
+          }
+          if (r.type === "candidate-pair" && (r.state === "succeeded" || r.nominated) && v.rtt_ms === null) {
+            v.rtt_ms = r.currentRoundTripTime != null ? Math.round(r.currentRoundTripTime * 1000) : null;
+          }
+          if (r.type === "remote-inbound-rtp" && v.rtt_ms === null && r.roundTripTime != null) {
+            v.rtt_ms = Math.round(r.roundTripTime * 1000);
+          }
+          if (r.type === "transport") v.dtls = r.dtlsState;
+        });
+        return v;
+      };
+      const v1 = await readVideo();
+      await new Promise(r => setTimeout(r, 1000));
+      const v2 = await readVideo();
+      if (v2.fps === null && v2.decoded > v1.decoded) v2.fps = v2.decoded - v1.decoded;
+      const v = v2;
+      result.video = v;
+      log("dim", "codec=" + v.codec + " " + v.width + "x" + v.height + " @" + v.fps + "fps rtt=" + v.rtt_ms + "ms dtls=" + v.dtls);
+      if (!/H264/i.test(v.codec || "")) log("bad", "注意：实际编码不是 H.264（" + v.codec + "）");
+
+      /* 6) JSON-RPC 往返 */
+      let nextId = 1;
+      const inflight = new Map();
+      dc.onmessage = (ev) => {
+        let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+        if (msg.id === undefined || msg.id === null) return;
+        const w = inflight.get(msg.id);
+        if (!w) return;
+        inflight.delete(msg.id);
+        if (msg.error) w.reject(msg.error); else w.resolve(msg.result);
+      };
+      const call = (method, params) => {
+        const id = nextId++;
+        const startedAt = performance.now();
+        dc.send(JSON.stringify({ jsonrpc: "2.0", id, method, params: params || {} }));
+        return new Promise((resolve, reject) => {
+          inflight.set(id, {
+            resolve: (val) => resolve({ ms: +(performance.now() - startedAt).toFixed(1), ok: true, result: val }),
+            reject: (err) => resolve({ ms: +(performance.now() - startedAt).toFixed(1), ok: false, error: err })
+          });
+          setTimeout(() => { if (inflight.delete(id)) reject(new Error(method + " 10s 无应答")); }, 10000);
+        });
+      };
+
+      const hello = await call("hello", { api_version: 0 });
+      result.rpc.push(Object.assign({ method: "hello" }, hello));
+      if (hello.ok) {
+        result.robot.api_version = hello.result && hello.result.api_version;
+        log("ok", "✓ hello → api v" + result.robot.api_version);
+      } else {
+        log("bad", "✗ hello " + JSON.stringify(hello.error));
+      }
+
+      const wanted = ["system.info", "robot.mode", "robot.health"];
+      for (let i = 0; i < wanted.length; i++) {
+        const r = await call(wanted[i], {});
+        result.rpc.push(Object.assign({ method: wanted[i] }, r));
+        log(r.ok ? "ok" : "bad",
+            (r.ok ? "✓ " : "✗ ") + wanted[i] + " " + r.ms + "ms" + (r.ok ? "" : " · " + JSON.stringify(r.error)));
+      }
+
+      /* 7) 权限边界：system.authenticate 在 WebRTC 上必须被拒 */
+      const refused = await call("system.authenticate", { pin: "000000" });
+      result.rpc.push(Object.assign({ method: "system.authenticate" }, refused));
+      const refusedOk = !refused.ok && /not available over WebRTC/i.test(JSON.stringify(refused.error || ""));
+      step("refusal-check", { refused: !refused.ok, error: refused.error || null }, refusedOk);
+      log(refusedOk ? "ok" : "bad",
+          (refusedOk ? "✓ " : "✗ ") + "system.authenticate 被拒（预期）：" + JSON.stringify(refused.error));
+
+      /* 8) 零速驾驶意图（安全，不会动） */
+      const move = await call("robot.move", { vx: 0, vy: 0, vyaw: 0 });
+      result.rpc.push(Object.assign({ method: "robot.move(0)" }, move));
+      log(move.ok ? "ok" : "bad",
+          (move.ok ? "✓ " : "✗ ") + "robot.move 零速 → " + JSON.stringify(move.ok ? move.result : move.error));
+
+      setVerdict("control", "pass", "通");
+      result.verdict_summary = "PASS";
+      log("ok", "===== 探针完成：视频 + 控制都可用 =====");
+    } catch (e) {
+      result.verdict_summary = "FAIL";
+      result.errors.push({ key: "run", msg: e.message });
+      log("bad", "!!!! " + e.message);
+      if (result.verdict.video && result.verdict.video.state === "wait") setVerdict("video", "fail", "FAIL");
+      if (result.verdict.control && result.verdict.control.state === "wait") setVerdict("control", "fail", "FAIL");
+    } finally {
+      try { if (dc) dc.close(); } catch (e) {}
+      try { if (pc) pc.close(); } catch (e) {}
+      try { if (ws) ws.close(); } catch (e) {}
+      result.finished_at = new Date().toISOString();
+      result.duration_ms = Math.round(performance.now() - t0);
+      updateJson();
+      $("#run").disabled = false;
+    }
+  }
+
+  $("#run").addEventListener("click", run);
+  $("#copy").addEventListener("click", async () => {
+    const text = $("#json").value;
+    try {
+      await navigator.clipboard.writeText(text);
+      $("#copy").textContent = "已复制";
+      setTimeout(() => { $("#copy").textContent = "复制结果 JSON"; }, 1200);
+    } catch (e) {
+      $("#json").select();
+      document.execCommand && document.execCommand("copy");
+    }
+  });
+
+  $("#ua").textContent = navigator.userAgent;
+  probeCaps();
+  log("dim", "能力自检完成；填 IP 后点「运行探针」");
+})();
+</script>
+</body>
+</html>
+<script>window.addEventListener('load',function(){setTimeout(function(){var i=document.querySelector('input');if(i){i.value='192.168.3.182';i.dispatchEvent(new Event('input',{bubbles:true}));}var b=document.querySelectorAll('button');if(b.length){b[0].click();console.log('MicroduckProbe: auto-run clicked');}},800);});</script>
