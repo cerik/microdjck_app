@@ -19,15 +19,26 @@ $env:PATH = "$jbr\bin;$devEco\tools\node;$devEco\tools\hvigor\bin;$env:PATH"
 
 Push-Location $here
 try {
-    & "$devEco\tools\node\node.exe" "$devEco\tools\hvigor\bin\hvigorw.js" `
-        --mode module -p product=default assembleHap --no-daemon 2>&1 |
-        Select-String -Pattern 'BUILD SUCCESS|BUILD FAILED|Error Message' | Select-Object -First 6
+    $log = & "$devEco\tools\node\node.exe" "$devEco\tools\hvigor\bin\hvigorw.js" `
+        --mode module -p product=default assembleHap --no-daemon 2>&1
 }
 finally {
     Pop-Location
 }
 
+# 构建失败时 hvigor 的报错藏在 ArkTS 编译器那一段里，不能只看最后几行 —— 之前吃过亏：
+# 失败后脚本照旧 `hdc install`，于是把上一次的旧包又装了一遍，看起来"构建成功"。
+if (-not ($log -match 'BUILD SUCCESSFUL')) {
+    $log | Select-String -Pattern 'ERROR|Error Message' | Select-Object -First 20 |
+        ForEach-Object { $_.Line }
+    throw 'hvigor 构建失败（见上面的错误），什么都没有安装'
+}
+
 $hap = "$here\entry\build\default\outputs\default\entry-default-signed.hap"
+if (-not (Test-Path $hap)) {
+    throw "构建报了成功但没有产物：$hap"
+}
+'BUILD SUCCESSFUL'
 & $hdc install $hap 2>&1 | Select-String 'successfully|error' | Select-Object -First 2
 & $hdc shell aa force-stop com.microduck.app | Out-Null
 & $hdc shell 'power-shell timeout -o 6000000' | Out-Null

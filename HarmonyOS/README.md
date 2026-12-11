@@ -67,10 +67,25 @@ DevTools 开关在 [`entry/src/main/ets/pages/Index.ets`](entry/src/main/ets/pag
 - **不是地址类型**：连随机地址（`A4:19:…`）和连公共地址（`7C:E7:…`）失败方式一样。
 - **不是权限**：`ACCESS_BLUETOOTH` 已用 `atm perm -g` 授予，扫描正常（未授予时是 `201 Permission denied`）。
 
-顺带发现的机器人侧问题：`btd` 在 03:47 那次重启后**卡住**——进程在、日志停在启动，广告也不再发
-（`btmgmt info` 的 current settings 没有 `advertising`）。`systemctl restart btd` 后立刻恢复并正常打日志
-（`starting service="btd" build=0.24.1` / `serving BLE adapter` / `GATT application registered`）。
-所以「配网失败」要分两种情况看：btd 卡住（重启即可）和 HarmonyOS 侧服务发现失败（待解）。
+### 2. 更正：之前那条「btd 卡住不广播」的结论是错的
+
+2026-12-11 我先写过「`btd` 重启后进程在、日志停在启动、广告不再发」，**这条不成立**，证据有两条：
+
+- `btmgmt info` 的 `current settings` 里没有 `advertising`，**不能用来判断机器人有没有在广播**：
+  BlueZ 走 `LEAdvertisingManager1`（D-Bus）注册广播时不置这个 MGMT 标志。实测同一时刻
+  手机能扫到、能连上、ATT 发现也跑完了，`btmgmt info` 照样不显示 `advertising`。
+- 「日志停在启动」是我查错了：`journalctl --since "-100 min"`（带空格）会解析失败并回空，
+  换成 `--since "30 min ago"` 立刻能看到 `serving BLE adapter` / `GATT application registered`。
+
+真正让「扫描到 0 台」的原因是**运行时权限没授予**：`ACCESS_BLUETOOTH` 是 user_grant，
+未授予时 `bluetooth_service` 打的是
+
+```text
+check ACCESS_BLUETOOTH permission failed → StartScan failed
+```
+
+而 App 侧只能看到「扫描完成 · 0 台」。所以扫不到时先看这一行，再怀疑机器人。
+
 
 因此配网页现在提供**逃生路径**：广播里本来就带着机器人的 IPv4，选中设备后可以直接
 「用 192.168.3.x 连接（跳过蓝牙）」，驾驶 / 健康 / 技能 / 设置都不受影响。

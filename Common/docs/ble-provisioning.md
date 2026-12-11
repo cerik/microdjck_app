@@ -224,6 +224,12 @@ ble_scanning → ble_connecting → ble_bonding → ble_authenticating → provi
 配网页保留「用这个 IP 连接（跳过蓝牙）」这条路。详细证据与复现见
 [`../../HarmonyOS/README.md`](../../HarmonyOS/README.md) 的「已知问题」。
 
-另外发现机器人侧一处：`btd` 某次重启后会「进程在、日志停在启动、广告不再发」
-（`btmgmt info` 的 current settings 里没有 `advertising`）；`systemctl restart btd` 后立即恢复，
-并打出 `serving BLE adapter` / `GATT application registered`。排查「扫不到 / 连不上」时先确认这两行在不在。
+另外一条更正：我曾写过「`btd` 某次重启后会进程在、广告不再发」，**那条不成立**。
+`btmgmt info` 的 `current settings` 里没有 `advertising` 并不能说明机器人没在广播
+（BlueZ 走 `LEAdvertisingManager1` 时不置这个标志，实测同一时刻手机能扫到、能连上）；
+「日志停在启动」也查错了：`journalctl --since "-100 min"`（带空格）会解析失败回空，
+用 `--since "30 min ago"` 就能看到 `serving BLE adapter` / `GATT application registered`。
+
+真正导致「扫描到 0 台」的是**运行时权限未授予**：`ACCESS_BLUETOOTH` 是 user_grant，
+未授予时蓝栈打的是 `check ACCESS_BLUETOOTH permission failed → StartScan failed`，
+App 侧只看到「0 台」。扫不到时先看这一行，再怀疑机器人。

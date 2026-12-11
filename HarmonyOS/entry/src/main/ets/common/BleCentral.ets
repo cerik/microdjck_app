@@ -206,27 +206,6 @@ export class BleCentral {
     this.stopScanRaw();
   }
 
-  /** 回调版的 getServices：Promise 版在某些连接上直接回空表，回调版能拿到。 */
-  private servicesViaCallback(client: ble.GattClientDevice): Promise<Array<ble.GattService>> {
-    return new Promise<Array<ble.GattService>>(
-      (resolve: (value: Array<ble.GattService>) => void, reject: (e: Error) => void) => {
-        const timer = setTimeout(() => reject(new Error('getServices(cb) 超时')), 8000);
-        try {
-          client.getServices((err: BusinessError, value: Array<ble.GattService>) => {
-            clearTimeout(timer);
-            if (err) {
-              reject(new Error(`${err.code} ${err.message}`));
-              return;
-            }
-            resolve(value === undefined ? [] : value);
-          });
-        } catch (e) {
-          clearTimeout(timer);
-          reject(new Error(describe(e)));
-        }
-      });
-  }
-
   async scan(ms: number): Promise<string> {
     if (this.scanning) {
       return BridgeReply.fail('扫描已在进行');
@@ -394,29 +373,22 @@ export class BleCentral {
     }
 
     try {
-      // btd 的 GATT 表在第一次连接时可能还没准备好（或这一对各存了一份旧的缓存），
-      // 连续取几次，把每次都记下来，失败时能看出是「空表」还是「表里没有这个服务」。
-      // 另外：这台机器上 `getServices()` 的 Promise 版本有时直接回空表，
-      // 而回调版本同一次连接能取到 —— 两个都试，谁先给出非空表就用谁。
+      // **只发起一次发现，然后等它跑完再取。**
+      //
+      // 真机抓包（btmon）看得很清楚：ATT 层的 `Read By Group Type Response` 一路都在回，
+      // 但 HarmonyOS 的 `getServices()` 只给缓存 2 s，取不到就回空表；而**每一次调用都会
+      // 重新发起一次 DiscoverServices**，把上一次的发现打断。所以「每 500 ms 重试一次」
+      // 等于让发现永远跑不完 —— 之前那几十次失败都是这么来的。
+      // 现在：调一次，等 6 s（连接间隔 50 ms 时一次完整发现要 1~2 s），再调第二次取缓存。
       let services: Array<ble.GattService> = [];
       let service: ble.GattService | undefined = undefined;
-      for (let attempt = 0; attempt < 4 && service === undefined; attempt++) {
-        if (attempt > 0) {
-          await sleep(500);
-        }
-        try {
-          services = await this.servicesViaCallback(client);
-          hilog.info(DOMAIN, TAG, 'getServices(cb) 第 %{public}d 次：%{public}d 个',
-            attempt + 1, services.length);
-        } catch (e) {
-          hilog.warn(DOMAIN, TAG, 'getServices(cb) 第 %{public}d 次失败：%{public}s', attempt + 1, describe(e));
-        }
-        if (services.length === 0) {
-          services = await client.getServices();
-          hilog.info(DOMAIN, TAG, 'getServices(promise) 第 %{public}d 次：%{public}d 个',
-            attempt + 1, services.length);
-        }
+      for (let round = 0; round < 3 && service === undefined; round++) {
+        services = await client.getServices();
+        hilog.info(DOMAIN, TAG, 'getServices 第 %{public}d 轮：%{public}d 个', round + 1, services.length);
         service = services.find((s: ble.GattService) => s.serviceUuid.toLowerCase() === DUCK_SERVICE);
+        if (service === undefined) {
+          await sleep(6000);
+        }
       }
       if (service === undefined) {
         const uuids: string[] = [];

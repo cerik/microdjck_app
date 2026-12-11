@@ -123,7 +123,7 @@ export class HostApi {
 
   bleScan(requestId: number, ms: number): void {
     this.ensureBlePermission()
-      .then(() => this.ble.scan(ms))
+      .then((): Promise<string> => this.ble.scan(ms))
       .then((result: string) => this.deliver(requestId, result))
       .catch((e: BusinessError) => this.fail(requestId, `扫描异常：${e.message}`));
   }
