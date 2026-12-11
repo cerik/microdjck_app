@@ -218,3 +218,24 @@ python Common\probe\duck_ble_probe.py
 - 板上编译产物不随仓库走：`~/duckbuild/` 可以随时删，二进制已在 `/opt/robot/local/bin/`。
 - ⚠️ **不要在这块板子的系统卡上编**：一次 release 构建写 1–2 GB，老卡会被拖垮
   （本机实测：重启时 `smc … RD DTO` 起不来，见 bring-up §15.1）。用 U 盘做 `CARGO_TARGET_DIR`。
+
+## 11. `mediad` 的 LAN 监听（0.24.1 起要显式打开）
+
+App 的驾驶页走的是 `ws://<板子>:8443`，而 0.24.1 起 `mediad --host` 默认是 `127.0.0.1`：
+
+| 现象 | 说明 |
+|---|---|
+| App 报「信令端口 8443 未响应」，但 `curl 127.0.0.1:8443` 在板子上是通的 | 只听了回环 |
+| `sudo ss -lntp \| grep 8443` 显示 `127.0.0.1:8443` | 同上 |
+
+```bash
+# 装包时带上 --app 就会自动做好（scripts/app-support.sh 的 enable_mediad）。
+# 已经装好的板子单独打开：
+sudo install -D -m644 mediad-lan-signalling.conf \
+     /etc/systemd/system/mediad.service.d/10-lan-signalling.conf
+sudo systemctl daemon-reload && sudo systemctl restart mediad
+```
+
+代价要清楚：8080 的网页控制台和 8443 的信令都没有认证，**同一网段里谁都能驱动这只鸭子**。
+上游的设计是有认证网关之后再开 LAN（`mediad --help` 自己这么说），台架/家里可以接受，别在
+不可信网络里这么用。回退就是删掉那个 drop-in 再 restart。

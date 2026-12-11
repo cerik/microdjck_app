@@ -366,7 +366,7 @@
     const firstRun = !State.last || !Store.read('seenDrive', false);
     Store.write('seenDrive', true);
     show('drive');
-    if (firstRun) toast('已连上。未站稳时摇杆会被拒绝，先按「站起来」');
+    if (firstRun) toast('已连上。未站稳时摇杆会被拒绝，先按「站立」');
     else toast('已连接 ' + State.robot.name);
   }
 
@@ -592,7 +592,7 @@
     if (State.conn !== 'connected') return '控制通道未建立 · 摇杆已禁用';
     const state = driveState();
     if (state === 'unhomed') return '还没站稳：robot.move 会被拒绝（not home yet）';
-    if (state === 'idle') return '策略未启动：robot.move 会被接受却不会动 · 按「开始驱动」';
+    if (state === 'idle') return '策略未启动：robot.move 会被接受却不会动 · 按「驱动」';
     if (State.modeError) return State.modeError;
     return null;
   }
@@ -618,7 +618,7 @@
     if (!home || !enable || !relax) return;
 
     const connected = State.conn === 'connected';
-    // 站起来只在没站稳时出现；站稳之后这个位置换成「开始驱动」（手柄 Start 的两半）
+    // 站立只在没站稳时出现；站稳之后这个位置换成「驱动」（手柄 Start 的两半）
     home.hidden = state === 'driving' || state === 'idle';
     home.disabled = !connected;
 
@@ -682,7 +682,7 @@
   /** `robot.init`：通电并回到站立姿态。之后策略仍未驱动，要走还得 `robot.enable`。 */
   async function standUp() {
     if (!link || State.conn !== 'connected') { toast('未连接'); return; }
-    stopNow('站起来前先清零');
+    stopNow('站立前先清零');
     const out = await link.call('robot.init', {}, 25000);
     if (!out.ok) {
       toast('robot.init 失败：' + rpcErrorText(out.error));
@@ -690,7 +690,7 @@
     }
     toast(out.result && out.result.accepted === false
       ? 'robot.init 被拒绝：' + (out.result.reason || '未给原因')
-      : '已站起来 · 接着按「开始驱动」');
+      : '已站立 · 接着按「驱动」');
     await pollOnce();
     renderDriveActions();
   }
@@ -703,7 +703,7 @@
    */
   async function toggleEnable() {
     if (!link || State.conn !== 'connected') { toast('未连接'); return; }
-    if (driveState() === 'unhomed') { toast('先按「站起来」'); return; }
+    if (driveState() === 'unhomed') { toast('先按「站立」'); return; }
     stopNow('切换驱动前先清零');
     // `on` 是必填字段（`EnableParams` 没有 `#[serde(default)]`，且 `deny_unknown_fields`）：
     // 只发 `{toggle:true}` 会被判 `missing field on`。开着 toggle 时 `on` 被忽略，
@@ -1281,18 +1281,18 @@
     $('#driveBack').onclick = () => { stopNow('退出驾驶'); show('discover'); };
     $('#btnStop').onclick = () => stopNow('按了 STOP');
     $('#btnHome').onclick = () => {
-      infoSheet('站起来 · robot.init', '机器人会通电并回到站立姿态',
+      infoSheet('站立 · robot.init', '机器人会通电并回到站立姿态',
         '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-alert"/></svg><div>' +
         '确认支撑面平稳、周围没有人和线。<b>没站稳时不能驾驶</b>。</div></div>',
-        [{ label: '确认站起来', kind: 'primary', run: () => standUp() }, { label: '取消' }]);
+        [{ label: '确认站立', kind: 'primary', run: () => standUp() }, { label: '取消' }]);
     };
-    // 手柄的 Start 键有两半：站起来（robot.init）+ 开始驱动（robot.enable）。
+    // 手柄的 Start 键有两半：站立（robot.init）+ 驱动（robot.enable）。
     // 少了后一半，机器人会站着但一步不走，而且 robot.move 照样回 accepted —— 所以这一颗必须有。
     $('#btnEnable').onclick = () => toggleEnable();
     $('#btnRelax').onclick = () => {
       infoSheet('放松关节 · robot.relax', '切断舵机力矩',
         '<div class="banner bad" style="margin-top:0"><svg class="ic"><use href="#i-alert"/></svg><div>' +
-        '<b>机器人会立刻软倒。</b>要么有人在扶，要么它已经躺在地上。之后要先「站起来」才能再驾驶。</div></div>',
+        '<b>机器人会立刻软倒。</b>要么有人在扶，要么它已经躺在地上。之后要先「站立」才能再驾驶。</div></div>',
         [{ label: '确认放松', kind: 'primary', run: () => relaxNow() }, { label: '取消' }]);
     };
     $('#btnSkills').onclick = () => { show('skills'); loadSkills(); };
@@ -1403,11 +1403,11 @@
     }
     if (state === 'unhomed') {
       // ui-spec §3.1 的原文：不翻译，直接说清会怎么被拒
-      showDriveBanner('还没站稳', '还没站稳：robot.move 会被拒绝（not home yet）· 先按「站起来」');
+      showDriveBanner('还没站稳', '还没站稳：robot.move 会被拒绝（not home yet）· 先按「站立」');
     } else if (state === 'idle') {
       // robot.move 回 accepted 却不产生运动 —— 必须说出来，否则就是「点了没反应」
       showDriveBanner('已站稳，但策略没在驱动',
-        '机器人站稳了，但策略未启动：robot.move 会被接受却不会动 · 按「开始驱动」');
+        '机器人站稳了，但策略未启动：robot.move 会被接受却不会动 · 按「驱动」');
     } else if (state === 'unknown') {
       showDriveBanner('驾驶状态未知', '还没读到 robot.policies · 先看「连接诊断」里的原始回复');
     } else if (!State.lastError) {
