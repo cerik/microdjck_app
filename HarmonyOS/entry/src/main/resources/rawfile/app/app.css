@@ -301,12 +301,31 @@ input:focus { border-color: rgba(255, 197, 61, .45); }
 .dwho b { display: block; font-size: 12.5px; font-weight: 650; line-height: 1.2; text-shadow: 0 1px 8px rgba(0, 0, 0, .6); }
 .dwho span { display: block; font-size: 9.5px; color: #B8C4CF; margin-top: 2px; text-shadow: 0 1px 6px rgba(0, 0, 0, .7); }
 .dactions { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); display: flex; gap: 7px; z-index: 21; }
-.dact { height: 34px; padding: 0 11px; border-radius: 11px; background: rgba(16, 21, 27, .72); border: 1px solid rgba(255, 255, 255, .14); color: #EAF0F6; display: flex; align-items: center; gap: 6px; font-family: inherit; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.dact {
+  height: 34px; padding: 0 11px; border-radius: 11px;
+  /* 三颗按钮统一用同一层磨砂：半透明底 + backdrop blur，颜色差别只放在边框和图标上，
+     否则「暂停」看着像磨砂玻璃、「技能/放松」看着像实心色块，一排里三种质感。 */
+  background: rgba(18, 24, 30, .42);
+  border: 1px solid rgba(255, 255, 255, .16);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  backdrop-filter: blur(14px) saturate(1.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 6px 18px rgba(0, 0, 0, .28);
+  color: #EAF0F6; display: flex; align-items: center; gap: 6px;
+  font-family: inherit; font-size: 11px; font-weight: 600; white-space: nowrap;
+}
 .dact .ic { width: 14px; height: 14px; color: #FFD873; }
-/* 策略正在驱动：和「未驱动」要一眼分得开，否则点了没反应会以为坏了 */
-.dact.on { background: rgba(61, 220, 132, .16); border-color: rgba(61, 220, 132, .42); color: #B8F5CF; }
+/* 策略正在驱动：同一个磨砂底，只把色调和描边换成绿色，一眼分得开又不换质感 */
+.dact.on {
+  background: rgba(22, 46, 33, .42);
+  border-color: rgba(61, 220, 132, .52);
+  color: #C8F7DC;
+}
 .dact.on .ic { color: #8EF0B6; }
-.dact.danger { padding: 0 9px; border-color: rgba(255, 95, 87, .30); }
+.dact.danger {
+  background: rgba(44, 20, 19, .40);
+  border-color: rgba(255, 95, 87, .42);
+  color: #FFD5D1;
+}
 .dact.danger .ic { color: #FF9D97; }
 .dact:disabled { opacity: .38; }
 .dact[hidden] { display: none; }
