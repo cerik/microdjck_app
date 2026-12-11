@@ -96,6 +96,24 @@ hdc shell "atm perm -g -i <tokenId> -p ohos.permission.ACCESS_BLUETOOTH"
 关机、任一端重启后漂移）。**但它必须同时带 `on`**：`EnableParams` 没有 `serde(default)`
 且是 `deny_unknown_fields`，只发 `toggle` 会回 `missing field 'on'`。
 
+### 4.1 摇杆方向与 `MoveParams` 的符号
+
+`MoveParams` 用的是机器人躯干坐标系（`duck-ipc-proto` 里那段注释是唯一出处）：`vx` 向前、
+**`vy` 向左为正**、`vyaw` 逆时针为正。屏幕坐标两个轴都相反，所以横向那两处取负：
+
+| 手势 | 报文 |
+|---|---|
+| 左摇杆右推 | `vy` **负** |
+| 左摇杆左推 | `vy` 正 |
+| 右摇杆顺时针拧 | `vyaw` **负** |
+
+`vy` 曾经漏了负号，于是「右推走左」。三个符号现在只在 `twistOf()` 里写一次，并由
+`DuckDiag.twist(mx, my, turnX)` **只算不发**地暴露出来 —— 方向对不对不必用真机去试，
+那是要人看着才能做的事。
+
+转向是水平手势，所以右盘的「左转 / 右转」标在圆盘的**左右两侧**（`.cap.left` / `.cap.right`），
+不是上下；标在上下会让人以为往上推是左转。
+
 ## 5. 构建与工具
 
 ```powershell
@@ -129,3 +147,5 @@ python tools\make-icons.py                      # 重新生成图标
   「信令 8443 ok」也标成失败。现在按 `State.linkSteps` 的真实进度渲染，全通之后才断的另起
   一行「链路在建立之后断开」。
 - 「已站稳但策略没驱动」曾经没有任何提示，用户只会看到「推了没反应」。见 §4。
+- 左摇杆左右相反：`vy` 少了一个负号，proto 里 `vy` 的正方向是「左」。见 §4.1。
+- 右盘的「左转 / 右转」曾经标在上下两端，与水平手势对不上，现在在左右两侧。

@@ -564,17 +564,27 @@
     }
   }
 
+  /**
+   * 摇杆位移 → twist。proto 的正方向是「左」和「逆时针」，屏幕坐标相反，所以横向两处取负。
+   * 单独抽出来是为了能在不动机器人的前提下验证符号：`DuckDiag.twist(1, 0, 0).vy` 必须为负。
+   */
+  function twistOf(mx, my, turnX) {
+    const single = State.settings.single;
+    return {
+      vx: -my * MAX_V,
+      vy: single ? 0 : -mx * MAX_V,
+      vyaw: -(single ? mx : turnX) * MAX_W,
+    };
+  }
+
   function computeTwist() {
     const mx = padMove ? padMove.x : 0;
     const my = padMove ? padMove.y : 0;
-    const turnX = State.settings.single ? mx : (padTurn ? padTurn.x : 0);
-    const vx = -my * MAX_V;
-    const vy = State.settings.single ? 0 : mx * MAX_V;
-    const vyaw = -turnX * MAX_W;
-    State.twist = { vx: vx, vy: vy, vyaw: vyaw };
-    $('#roVx').textContent = 'vx ' + fixed(vx, 2);
-    $('#roVy').textContent = 'vy ' + fixed(vy, 2);
-    $('#roVyaw').textContent = 'vyaw ' + fixed(vyaw, 2);
+    const turnX = padTurn ? padTurn.x : 0;
+    State.twist = twistOf(mx, my, turnX);
+    $('#roVx').textContent = 'vx ' + fixed(State.twist.vx, 2);
+    $('#roVy').textContent = 'vy ' + fixed(State.twist.vy, 2);
+    $('#roVyaw').textContent = 'vyaw ' + fixed(State.twist.vyaw, 2);
     return State.twist;
   }
 
@@ -1448,6 +1458,8 @@
     bleScan: (ms) => ble.scan(ms === undefined ? 6000 : ms),
     // 供自测：不动机器人就能把「未站稳 / 未驱动」这两种界面状态重画一次
     layout: () => applyDriveLayout(),
+    // 只算不发：验证摇杆方向的符号，不产生任何报文。
+    twist: (mx, my, turnX) => twistOf(mx || 0, my || 0, turnX || 0),
     // 现场排查时重放一条 RPC（带参数）。和 App 走的是同一个 link.call，没有额外权限。
     rawCall: (method, params) => (link ? link.call(method, params || {}, 8000)
       : Promise.resolve({ ok: false, error: '未连接' })),
