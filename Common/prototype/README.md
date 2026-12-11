@@ -2,6 +2,9 @@
 
 [`microduck-drive-prototype.html`](microduck-drive-prototype.html) —— 单文件、零依赖、离线可开。
 
+> 只看视觉方向：先看 [`../../mockups/microduck-app-mockup.png`](../../mockups/microduck-app-mockup.png)。
+> 本原型负责「可点的交互与协议标注」，视觉稿负责「七块屏放在一起长什么样」。
+
 ```powershell
 start "E:\Respository\Microduck\mobile_app\Common\prototype\microduck-drive-prototype.html"
 ```

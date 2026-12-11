@@ -109,3 +109,25 @@ start "E:\Respository\Microduck\mobile_app\Common\probe\probe.html"
 
 探针只做四件会被拒绝或零副作用的事：`hello`、`system.info`、`robot.mode`、`robot.health`、
 `system.authenticate`（预期被拒）、`robot.move` **零速**。它不会让机器人动。
+
+## 2026-12-10 复查（新板子 duck-4feb）
+
+板子已换成 Radxa Zero 3W，域名意义上的同一台鸭子在 `192.168.3.182`（Armbian、固件 `0.17.2 rev e8800ad`、
+API 41）。旧的 `192.168.0.9` 那一组数字只作历史记录，下面是现在的：
+
+| 项 | 值 |
+|---|---|
+| 信令 + ICE | `welcome → list → startSession → sessionStarted → offer/answer → ice` 全通；机器人给出 6 host + 3 srflx 候选，`pc=connected` |
+| 控制通道 | 机器人主动建 `control`，`readyState=open` |
+| `robot.health` | `healthy:true`、100 %、8.31 V、50.09 Hz、`missed:1`、IMU ready、电机 20 °C、CPU 43 °C |
+| `system.info` / `robot.mode` | `duck-4feb` / `80785dacabe2a820`；`walk` |
+| `hello` | ❌ `Updater is not answering: No such file or directory` —— `updaterd` 没运行，BLE 和 WebRTC 同样失败 |
+
+复现（无 Android 设备时验证 App 的信令序列）：
+
+```powershell
+pip install aiortc
+python E:\Work\Microduck_github\microduck_app\Common\probe\duck_webrtc_probe.py 192.168.3.182
+```
+
+它只读：`hello`、`robot.health`、`system.info`、`robot.mode`，不发驾驶也不发技能。

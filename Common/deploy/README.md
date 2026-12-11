@@ -1,5 +1,10 @@
 # 在机器人上安装 `btd`（M0.5，实测走通的步骤）
 
+> **2026-12-11 起，这一整套已经不用手做了。** 部署包 `microduck_build/radxa/deploy` 的
+> `./deploy.sh --app` 会把 `btd` 装好、启用，并落一个 `--require-pairing` 的 drop-in；
+> `microduck/scripts/app-support.sh` 是那条路径的实现。下面保留的是**当时怎么查出来的**，
+> 在板子上手工复现或排障时仍然有用。
+
 > 2026-10-28 在一台 Orange Pi Zero 3W（`192.168.0.9`，`0.17.2`）上跑通。
 > 结论与证据见 [`../docs/m0.5-ble-report.md`](../docs/m0.5-ble-report.md)。
 >

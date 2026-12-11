@@ -1,5 +1,10 @@
 # 补丁：`btd` 自动确认 Numeric Comparison
 
+> **2026-12-11：已落地 `microduck`。** 这段代码现在是 `btd/src/bluez.rs`
+> `serve_on_an_adapter()` 里的正式实现（Radxa 这一轮重新编译后蓝牙配对又失败，原因正是这份补丁
+> 没进仓库）。**不要再手工打这个 patch**，本文与 `.patch` 文件保留作证据与来历。
+> 校验：`grep -n 'request_confirmation' microduck/btd/src/bluez.rs` 应有命中。
+
 > 存放位置：`mobile_app/Common/patches/` —— **`microduck/` 工程未被修改**（按你的要求）。
 > 目标文件：`btd/src/bluez.rs`，`serve_on_an_adapter()` 里注册 agent 的那一段。
 

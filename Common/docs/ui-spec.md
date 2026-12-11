@@ -1,7 +1,11 @@
 # UI 规范：iOS 与 HarmonyOS 的一致性，以及横竖屏选择
 
-> 目的：让「两个平台看起来是同一个 App」成为**规范约束**而不是愿望，并把横屏/竖屏这个决定
+> 目的：让「几个平台看起来是同一个 App」成为**规范约束**而不是愿望，并把横屏/竖屏这个决定
 > 用可比较的条目摊开。可点的样子见 [`../prototype/microduck-drive-prototype.html`](../prototype/microduck-drive-prototype.html)。
+>
+> Android（Kotlin/Compose）复用同一套 [`ui-tokens.json`](ui-tokens.json) 与本文 §3 的组件契约；
+> `DesignTokens.kt` 由 `scripts/gen-tokens.py` 生成。Android 首个里程碑只覆盖发现/健康/只读驾驶预览，
+> 其余页面按同一清单补齐。
 
 ## 1. 一致性怎么保证（四层，缺一层就会漂）
 
@@ -21,6 +25,8 @@
 
 - Swift：`DesignTokens.swift` + `Color(hex:)`、`Radius.card` 等常量，由 `scripts/gen-tokens.py` 生成；
 - ArkTS：`DesignTokens.ets`，同一个脚本生成；
+- Kotlin：`Android/app/src/main/java/com/microduck/app/common/DesignTokens.kt`，同一个脚本生成
+  （Compose 的 `Color` / `Dp` / `TextUnit` 常量）；
 - 生成物**提交进仓库**（两端都要能独立打开），但**手改生成物视为错误**，CI 里跑一次 `--check` 比对。
 
 ### 1.2 不追求「像素级同一」

@@ -1,6 +1,6 @@
 # Microduck 手机 App
 
-iOS + HarmonyOS NEXT 的遥控 App。**本目录是 App 的全部产出，不改动 [`../microduck`](../microduck) 工程**
+iOS + HarmonyOS NEXT + Android 的遥控 App。**本目录是 App 的全部产出，不改动 [`../microduck`](../microduck) 工程**
 （机器人端今天就能用：8080 页面/快照 + 8443 WebRTC；BLE 侧需按 [`bring-up-from-scratch.md`](Common/docs/bring-up-from-scratch.md) 装 `btd`）。
 
 ## 目录约定
@@ -10,6 +10,8 @@ iOS + HarmonyOS NEXT 的遥控 App。**本目录是 App 的全部产出，不改
 | [`Common/`](Common) | 平台无关：设计文档、UI 原型、探针、协议映射、验收用例、视觉 token 源、部署与补丁 | 任何 Swift / ArkTS 代码 |
 | [`iOS/`](iOS) | Swift 工程、Xcode 配置、签名与 TestFlight 说明；`DesignTokens.swift` 由脚本生成 | 可在两端复用的内容 |
 | [`HarmonyOS/`](HarmonyOS) | ArkTS 工程、DevEco 配置、AGC 签名与上架说明；`DesignTokens.ets` 由脚本生成 | 同上 |
+| [`Android/`](Android) | Kotlin + Jetpack Compose 工程；`DesignTokens.kt` 由脚本生成；首个只读状态/视频里程碑 | 可在三端复用的内容 |
+| [`mockups/`](mockups) | 视觉稿 v1：整板 PNG、七张单屏 PNG、可离线打开的单文件 HTML | 任何 Swift / ArkTS / Kotlin 代码 |
 | [`scripts/`](scripts) | `gen-tokens.py`（token 唯一来源的生成器，`--check` 供 CI 用） | 业务逻辑 |
 
 > **改颜色/圆角/字号只改 [`Common/docs/ui-tokens.json`](Common/docs/ui-tokens.json)**，然后
@@ -39,10 +41,22 @@ iOS + HarmonyOS NEXT 的遥控 App。**本目录是 App 的全部产出，不改
 - **BLE 探针（命令行）**：[`Common/probe/duck_ble_probe.py`](Common/probe/duck_ble_probe.py)
   —— 扫描 → 广播 IP → 连接 → 认证 → `net.scan`/`net.status`。实测通，见
   [`Common/docs/m0.5-ble-report.md`](Common/docs/m0.5-ble-report.md)。
+- **WebRTC 探针（命令行）**：[`Common/probe/duck_webrtc_probe.py`](Common/probe/duck_webrtc_probe.py)
+  —— 用 App 同一套信令序列连 8443，只读 `hello`/`robot.health`/`system.info`/`robot.mode`；
+  没有 Android 设备时用它验证 App 的传输层。实测通（`hello` 因 `updaterd` 未运行而失败）。
 - **配对探针（两端，手机跑）**：[`iOS/probe/bond/`](iOS/probe/bond/)、[`HarmonyOS/probe/bond/`](HarmonyOS/probe/bond/)
   —— 只回答「手机能不能 bond + 能不能读写加密特征」。判定见 [`Common/docs/bond-check.md`](Common/docs/bond-check.md)。
 - **UI 原型（可点）**：[`Common/prototype/microduck-drive-prototype.html`](Common/prototype/microduck-drive-prototype.html)
   —— 含连接失败、快照降级、缺舵机、掉线 deadman、技能被拒、横屏、协议标注。
+- **视觉稿 v1（先看这个）**：[`mockups/microduck-app-mockup.png`](mockups/microduck-app-mockup.png)
+  —— 七块屏的整板效果图；单屏在 [`mockups/screens/`](mockups/screens)，可编辑源是
+  [`mockups/microduck-app-mockup.html`](mockups/microduck-app-mockup.html)。
+- **Android 首个里程碑**：[`Android/`](Android) —— Kotlin + Compose 工程，`assembleDebug` 通过；
+  只读连接 `192.168.3.182:8443`，接收 WebRTC 视频与 `robot.health`，不发 `robot.move/stop/do`。
+  协议已用同一序列的无头客户端在真机上跑通（见 [`Android/README.md`](Android/README.md)）。
+- **机器人侧就绪**：部署套件在 [`../microduck_build/radxa/deploy/`](../microduck_build/radxa/deploy/README.md)，
+  `./deploy.sh --app` 一条命令把 8443、`hello`、BLE 配对、NetworkManager 全部配好，
+  交接信息写在板子的 `/etc/robot/app.txt`。
 
 ### 文档（顺序即阅读顺序）
 
@@ -85,15 +99,19 @@ iOS + HarmonyOS NEXT 的遥控 App。**本目录是 App 的全部产出，不改
 | M3 | 机器人端 `net.hotspot`（AP 模式，恢复用） | ⏸ 本期不做（决定 3） |
 | M4 | 打磨：多机、截图回归、录像、崩溃上报 | ⬜ |
 
-## 机器人当前状态（2026-10-28 15:40）
+## 机器人当前状态（2026-12-11，duck-4feb / 192.168.3.182）
 
 | 项 | 值 |
 |---|---|
-| `btd` | `active`、`enabled`；二进制在 **`/opt/robot/local/bin/btd`**（不在更新会覆盖的 `current/`），ExecStart 由 drop-in 指定 |
-| 配对 | `--require-pairing` + 自动确认补丁；Huawei Mate 80 Pro `Bonded: yes` |
-| PIN | `123456`（**出货前必须换随机值**，见 [bring-up §12](Common/docs/bring-up-from-scratch.md)） |
-| `/etc/bluetooth/main.conf` | `ControllerMode = le`、`JustWorksRepairing = always`（有备份） |
-| **当前阻塞** | **microSD 卡读超时**（`smc 1 p0 err, cmd 18, RD DTO`），板子起不来。恢复步骤见 [bring-up §15.1](Common/docs/bring-up-from-scratch.md) |
+| 固件 | `0.17.2 rev e8800ad`，API 41；`robot.health` 正常（50 Hz、IMU ready、100%、8.3 V） |
+| WebRTC | 8443 信令 + datachannel + 视频轨可用；`hello/robot.health/system.info/robot.mode` 全部通过 |
+| 部署方式 | `microduck_build/radxa/deploy` → `./deploy.sh --app`（见 [kit README](../microduck_build/radxa/deploy/README.md)） |
+| `btd` | **active，且要求配对**（`--require-pairing`）；未配对的电脑连 GATT 被拒 |
+| 广播 IPv4 | `192.168.3.182`（不再是 `0.0.0.0`：`configd` 现在有 NetworkManager 可用） |
+| wifi | NetworkManager 接管 `wlan0`（`robot-wifi`），`net.scan`/`net.connect` 可用 |
+| `updaterd` | active（`trusted_keys` 与 `updater.toml` 由部署包装上），所以 `hello` 能回答 |
+| 交接信息 | `/etc/robot/app.txt`：name / serial / address / webrtc / ble / pin |
+| PIN | `000000`（**出厂默认 = 公开**，出货前每台 `robotctl system set-pin` 换掉） |
 | 已知风险 | BD 地址 `10:11:12:13:14:15` 全批相同；MITM 标志为名义（无屏设备的固有限制） |
 
 ## 规则

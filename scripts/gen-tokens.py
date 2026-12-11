@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generate the two platform token files from `ui-tokens.json`.
+"""Generate the platform token files from `ui-tokens.json`.
 
 The JSON in `Common/docs/` is the only place a colour, radius or size is written
-down. Both apps get their copy from here, so "the two platforms drifted" stops
-being something a person has to notice in a screenshot.
+down. Swift, ArkTS and Kotlin get their copy from here, so "the platforms
+drifted" stops being something a person has to notice in a screenshot.
 
     python scripts/gen-tokens.py            # write both files
     python scripts/gen-tokens.py --check    # exit 1 if a generated file is stale
@@ -152,9 +152,84 @@ def arkts(tokens: dict) -> str:
     return "\n".join(lines)
 
 
+def kotlin(tokens: dict) -> str:
+    lines = [
+        BANNER,
+        "",
+        "package com.microduck.app.common",
+        "",
+        "import androidx.compose.ui.graphics.Color",
+        "import androidx.compose.ui.text.font.FontWeight",
+        "import androidx.compose.ui.unit.dp",
+        "import androidx.compose.ui.unit.sp",
+        "",
+        "object DesignTokens {",
+    ]
+
+    lines += ["    object Palette {"]
+    for key, value in tokens["color"].items():
+        rgb, alpha = hex_to_rgba(value)
+        argb = f"{int(round(alpha * 255)):02X}{rgb.lstrip('#')}"
+        lines.append(f"        val {camel(key)} = Color(0x{argb})")
+    lines += ["    }", ""]
+
+    def dp(value: int | float) -> str:
+        if float(value).is_integer():
+            return f"{int(value)}.dp"
+        return f"{value}f.dp"
+
+    def sp(value: int | float) -> str:
+        if float(value).is_integer():
+            return f"{int(value)}f.sp"
+        return f"{value}f.sp"
+
+    lines += ["    object Radius {"]
+    lines += [f"        val {camel(k)} = {dp(v)}" for k, v in tokens["radius"].items()]
+    lines += ["    }", ""]
+
+    lines += ["    object Size {"]
+    for key, value in tokens["size"].items():
+        if key == "knobTravel":
+            lines.append(f"        const val {camel(key)} = {value}f")
+        else:
+            lines.append(f"        val {camel(key)} = {dp(value)}")
+    lines += ["    }", ""]
+
+    lines += ["    object Space {"]
+    for key, value in tokens["space"].items():
+        if isinstance(value, dict):
+            for side, amount in value.items():
+                lines.append(f"        val {camel(key)}{side.capitalize()} = {dp(amount)}")
+        else:
+            lines.append(f"        val {camel(key)} = {dp(value)}")
+    lines += ["    }", ""]
+
+    lines += ["    object TypeScale {"]
+    for key, spec in tokens["type"].items():
+        lines.append(f"        val {camel(key)}Size = {sp(spec['size'])}")
+        lines.append(f"        val {camel(key)}Weight = FontWeight({spec['weight']})")
+    lines += ["    }", ""]
+
+    lines += ["    object LineHeight {"]
+    lines += [f"        const val {camel(k)} = {v}f" for k, v in tokens["lineHeight"].items()]
+    lines += ["    }", ""]
+
+    lines += ["    object Motion {"]
+    lines += [f"        const val {camel(k)}Ms = {v}" for k, v in tokens["motion"].items()]
+    lines += ["    }", ""]
+
+    lines += ["    object Orientation {"]
+    lines += [f'        const val {k} = "{v}"' for k, v in tokens["orientation"].items()]
+    lines += ["    }", ""]
+
+    lines += ["}", ""]
+    return "\n".join(lines)
+
+
 TARGETS = (
     (ROOT / "iOS" / "MicroduckApp" / "Sources" / "DesignTokens.swift", swift),
     (ROOT / "HarmonyOS" / "entry" / "src" / "main" / "ets" / "common" / "DesignTokens.ets", arkts),
+    (ROOT / "Android" / "app" / "src" / "main" / "java" / "com" / "microduck" / "app" / "common" / "DesignTokens.kt", kotlin),
 )
 
 

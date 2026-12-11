@@ -168,6 +168,15 @@ async def main() -> int:
 
 if __name__ == "__main__":
     started = time.time()
-    code = asyncio.run(main())
+    # `btd` now ships with `--require-pairing` on a board set up for the phone app, and an
+    # unbonded host is refused during service discovery — Windows raises CancelledError from
+    # inside WinRT, which as a traceback reads like a broken probe rather than a working rule.
+    try:
+        code = asyncio.run(main())
+    except Exception as exc:  # noqa: BLE001 - the refusal has several shapes per platform
+        print(f"\nSTOPPED: {type(exc).__name__}: {exc}")
+        print("  未配对的主机拿不到 GATT 服务：btd 以 --require-pairing 启动时这是**预期**结果。")
+        print("  要先配对，或在台架上临时用 DUCK_SKIP_PAIR=1（见 microduck_app/Common/deploy）。")
+        code = 4
     print(f"({time.time() - started:.1f}s)")
     sys.exit(code)
