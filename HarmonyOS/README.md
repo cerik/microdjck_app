@@ -17,7 +17,7 @@ ArkWeb 7.0.0.111）上 `RTCPeerConnection` 能连机器人 `8443`，**H.264 视�
 |---|---|---|---|
 | 01 | 发现 · 我的机器人 | BLE 广播 + 手动 IP | 可用（广播里直接读 IPv4） |
 | 02 | 首启 · BLE 配网 | 仅 BLE | **只到「找到机器人」**，见下面的已知问题 |
-| 03 | 驾驶 · 横屏 | WebRTC 8443 | 可用（H.264 + 10 Hz `robot.move` + 站起来/开始驱动/放松 + STOP） |
+| 03 | 驾驶 · 横屏 | WebRTC 8443 | 可用（H.264 + 10 Hz `robot.move` + 站立/驱动/放松 + STOP） |
 | 04 | 健康 | WebRTC | 可用（15 关节、电池、温度、控制环、IMU） |
 | 05 | 技能 / 策略槽位 | WebRTC | 可用（`robot.skills`、`robot.policies` 只读） |
 | 06 | 设置 | WebRTC | 可用（SSID/信号、真实版本号、诊断、日志、重启） |
@@ -41,6 +41,9 @@ python tools\duck_cdp.py --seq "eval:document.body.dataset.view|click:#btnConnec
   调试 socket 名字带进程号（`@webview_devtools_remote_<pid>`），每次重启都会变，脚本会先删旧转发再加新的。
 - `tools/duck_cdp.py`：CDP 客户端，`--seq` 一次连接跑完一串动作（`eval` / `click` / `fill` / `wait` / `shot`）。
   依赖 `pip install websocket-client`。
+- `tools/make-icons.py`：生成应用图标（`AppScope/.../app_icon.png` 1024、`entry/.../icon.png` 512）。
+  颜色取自 `ui-tokens.json` 的 `accent`，所以改主题时不用再找一张图去手动改色。
+  **不要自己在图里画圆角**——桌面会按系统形状裁切，画两层圆角就露馅了。
 - 为什么不用 `uitest uiInput` 点页面：它注入的点击进不到 ArkWeb（系统弹窗倒是能点，
   坐标要用**物理像素**，例如屏幕 1280×2832 时截图坐标 ×1.54）。
 
@@ -122,9 +125,11 @@ ArkWeb（26.0.0）上不把返回值包成 Promise——实测 `typeof DuckNativ
 
 | `homed` / `enabled` | 顶栏按钮 | 摇杆 | 横幅 |
 |---|---|---|---|
-| 未站稳 | 站起来（`robot.init`） | 禁用 | `还没站稳：robot.move 会被拒绝（not home yet）` |
-| 站稳、未驱动 | 开始驱动（`robot.enable {toggle:true}`） | 禁用 | `策略未启动：robot.move 会被接受却不会动` |
-| 站稳、驱动中 | 停止驱动（绿色，再按即停） | 可用 | — |
+| 未站稳 | **站立**（`robot.init`） | 禁用 | `还没站稳：robot.move 会被拒绝（not home yet）` |
+| 站稳、未驱动 | **驱动** ▶（`robot.enable {toggle:true}`） | 禁用 | `策略未启动：robot.move 会被接受却不会动` |
+| 站稳、驱动中 | **暂停** ⏸（绿色，再按即停） | 可用 | — |
+
+按钮文字统一两个字，状态差别靠图标（▶ / ⏸）和绿色底，不再用「开始驱动 / 停止驱动」这种四字标签。
 
 `robot.enable` 一律用 `toggle: true`（附带 `on` 字段——它是必填，缺了会回
 `missing field 'on'`），因为客户端自己记一份 on/off 会在 `robot.relax`、关机、任一端重启后漂移。

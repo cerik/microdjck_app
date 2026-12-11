@@ -33,6 +33,7 @@
     settings: Store.read('settings', { single: false, stats: true }),
     last: Store.read('last', null),
     trail: [],
+    linkSteps: [],
     twist: { vx: 0, vy: 0, vyaw: 0 },
   };
 
@@ -380,29 +381,22 @@
     $('#failExplain').innerHTML = refused
       ? '8080 通只说明网页端口通；视频与控制通道在 8443。<span>机器人已自行停止（deadman 500 ms）。</span>'
       : '机器人没能在规定时间内完成这一步。<span>链路断开时机器人会自行停止。</span>';
-    const steps = $('#failSteps');
-    const items = Array.from(steps.children);
-    let marked = false;
-    items.forEach((el) => {
-      const small = el.querySelector('small');
-      if (!marked && el.classList.contains('active')) {
-        el.className = 'cstep fail';
-        el.querySelector('i').textContent = '!';
-        if (small) small.textContent = reason.length > 22 ? reason.slice(0, 22) + '…' : reason;
-        marked = true;
-        return;
-      }
-      if (!marked) return;
-      el.className = 'cstep';
-      el.querySelector('i').textContent = '—';
-      if (small) small.textContent = '已跳过';
+    // 按**实际进度**画，而不是靠 DOM class 猜：
+    // 如果链路已经建立过（四步全 ✓）之后才失败，早先的兜底分支会把四步一起打叉，
+    // 连「信令 8443 ok」都标成失败 —— 那等于把已经证明通过的事说成坏的。
+    const known = State.linkSteps || [];
+    const pending = known.findIndex((s) => s.state !== 'done');
+    const short = reason.length > 22 ? reason.slice(0, 22) + '…' : reason;
+    const steps = known.map((s, i) => {
+      if (i < (pending < 0 ? known.length : pending)) return s;          // 之前就通过了
+      if (i === pending) return { state: 'fail', label: s.label, note: short };
+      return { state: 'idle', label: s.label, note: '已跳过' };
     });
-    if (!marked) {
-      Array.from(steps.children).forEach((el) => {
-        el.className = 'cstep fail';
-        el.querySelector('i').textContent = '!';
-      });
+    if (pending < 0) {
+      // 全通了之后才断的：不要说「某一步失败」，另起一行说清是链路断了
+      steps.push({ state: 'fail', label: '链路在建立之后断开', note: short });
     }
+    showFailSteps(steps);
     openSheet('failSheet');
     updateChannelPill();
   }
@@ -417,6 +411,7 @@
   }
 
   function showFailSteps(steps) {
+    State.linkSteps = steps;
     $('#failSteps').innerHTML = steps.map((s) => {
       const mark = s.state === 'done' ? '✓' : (s.state === 'fail' ? '!' : (s.state === 'active' ? '·' : '—'));
       return '<div class="cstep ' + (s.state === 'idle' ? '' : s.state) + '"><i>' + mark + '</i><b>' +
@@ -620,9 +615,11 @@
     enable.hidden = state === 'unhomed';
     enable.disabled = !connected || state === 'unknown';
     enable.classList.toggle('on', state === 'driving');
+    // 两个字的标签：只有状态真正不同才换字，其余靠图标（▶ / ⏸）和绿色底表达
     enable.innerHTML = state === 'driving'
-      ? '<svg class="ic"><use href="#i-stop"/></svg>停止驱动'
-      : '<svg class="ic"><use href="#i-play"/></svg>开始驱动';
+      ? '<svg class="ic"><use href="#i-pause"/></svg>暂停'
+      : '<svg class="ic"><use href="#i-play"/></svg>驱动';
+    enable.setAttribute('aria-label', state === 'driving' ? '暂停驱动（robot.enable 关闭）' : '开始驱动（robot.enable 开启）');
 
     relax.disabled = !connected;
     relax.title = '放松关节 · robot.relax（机器人会软倒）';
@@ -1454,5 +1451,7 @@
     // 现场排查时重放一条 RPC（带参数）。和 App 走的是同一个 link.call，没有额外权限。
     rawCall: (method, params) => (link ? link.call(method, params || {}, 8000)
       : Promise.resolve({ ok: false, error: '未连接' })),
+    // 自测用：按当前 linkSteps 走一遍失败弹层的渲染，验证「已通过的步骤不被划掉」
+    failOnce: (reason) => onLinkFailed(State.robot ? State.robot.host : '—', new Error(reason || '模拟失败')),
   };
 })();
