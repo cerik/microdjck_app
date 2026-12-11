@@ -53,8 +53,8 @@ iOS + HarmonyOS NEXT + Android 的遥控 App。**本目录是 App 的全部产�
   —— 七块屏的整板效果图；单屏在 [`mockups/screens/`](mockups/screens)，可编辑源是
   [`mockups/microduck-app-mockup.html`](mockups/microduck-app-mockup.html)。
 - **鸿蒙 App（真机跑通）**：[`HarmonyOS/`](HarmonyOS) —— ArkWeb 承载的七块屏 + 原生能力桥（BLE / HTTP）；
-  发现、配网、健康、技能、设置，以及驾驶页（站立 / 驱动 / 暂停 / 放松、双摇杆、视频）。
-  构建、自测闭环与已知限制见 [`HarmonyOS/README.md`](HarmonyOS/README.md)。
+  发现、配网、健康、技能、设置，以及驾驶页（站立 / 驱动 / 暂停 / 放松、双摇杆、视频，
+  技能在同一页里开合）。构建、自测闭环与已知限制见 [`HarmonyOS/README.md`](HarmonyOS/README.md)。
 - **Android 首个里程碑**：[`Android/`](Android) —— Kotlin + Compose 工程，`assembleDebug` 通过；
   只读连接板子的 8443（地址在 App 里填），接收 WebRTC 视频与 `robot.health`，不发 `robot.move/stop/do`。
   协议已用同一序列的无头客户端在真机上跑通（见 [`Android/README.md`](Android/README.md)）。

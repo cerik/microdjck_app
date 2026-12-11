@@ -114,6 +114,33 @@ hdc shell "atm perm -g -i <tokenId> -p ohos.permission.ACCESS_BLUETOOTH"
 转向是水平手势，所以右盘的「左转 / 右转」标在圆盘的**左右两侧**（`.cap.left` / `.cap.right`），
 不是上下；标在上下会让人以为往上推是左转。
 
+### 4.2 技能：在驾驶页里开合，不旋转
+
+点「技能」曾经调 `show('skills')`，而 `show()` 里有 `setOrientation('portrait')` —— 于是
+一次点按 = 强制转竖屏 + 丢视频 + 丢摇杆。现在是一个页内浮层（`.skpal`），按钮开、再点关，
+`setOrientation` 根本不参与；离开驾驶页/断链时收起。
+
+**浮层里的名单是机器人给的，不是写死的。** `robot.skills` 返回 `skills`（表里的，带时长）与
+`built_in`（daemon 自己驱动的 `ground_pick` / `sit_toggle`）；`robot.do` 认的名字还要多一类：
+情绪名（`do_names()` 里最后那段）。所以：
+
+- 图标走 `SKILL_LOOK` 的**关键字匹配 + 兜底**（`Skill = String`，名字来自配置），未知名字显示火花图标 + 原名；
+- 空表是正常状态，不是错误：这台机器人的策略集里只有 `velstand.onnx`，`robot.skills` 返回 `{"skills":[]}`，
+  浮层就老老实实说「没有技能」并给出刷新，而不是跳到一个空页面。
+
+执行期间摇杆锁住（`robot.move` 与技能抢同一个策略），浮层换成「正在执行 · 名字 + 进度条 + STOP」，
+到时自动解锁。
+
+**两个只在真机上才暴露的 `robot.do` 错误**（都改在 `runSkill`）：
+
+| 错 | 真相 |
+|---|---|
+| 发 `{name: ...}` | `DoParams` 是 `{skill: Skill}` 且 `deny_unknown_fields`，解析直接失败 |
+| `ok === true` 就当成功 | 拒绝是**正常结果**：`IntentResult{accepted:false, reason}`，`ok` 仍为 true —— 于是「press Start」也被显示成「已接受」 |
+
+自测入口：`DuckDiag.palette([...])` 用假列表渲染浮层（验布局与图标，不碰机器人），
+`DuckDiag.runUi('roulade', 3)` 只画执行态（验进度条与摇杆锁定，**不发** `robot.do`）。
+
 ## 5. 构建与工具
 
 ```powershell
@@ -149,3 +176,4 @@ python tools\make-icons.py                      # 重新生成图标
 - 「已站稳但策略没驱动」曾经没有任何提示，用户只会看到「推了没反应」。见 §4。
 - 左摇杆左右相反：`vy` 少了一个负号，proto 里 `vy` 的正方向是「左」。见 §4.1。
 - 右盘的「左转 / 右转」曾经标在上下两端，与水平手势对不上，现在在左右两侧。
+- 点「技能」会转竖屏并离开驾驶页。现在是页内开合，见 §4.2。

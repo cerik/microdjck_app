@@ -35,6 +35,8 @@
     trail: [],
     linkSteps: [],
     twist: { vx: 0, vy: 0, vyaw: 0 },
+    skillPal: false,
+    skillRun: null,
   };
 
   let link = null;
@@ -62,7 +64,7 @@
       nativeCall('setKeepScreenOn', true).catch(() => {});
     }
     if (view === 'drive') startIntentLoop();
-    else stopIntentLoop();
+    else { stopIntentLoop(); closeSkillPalette(); }
 
     if (view === 'drive') applyDriveLayout();
     if (view === 'health') renderHealth();
@@ -374,6 +376,8 @@
     const reason = errorText(err);
     note('failed ' + reason);
     State.conn = 'failed';
+    closeSkillPalette();
+    clearSkillRun();
     const refused = /8443/.test(reason) || /信令/.test(reason) || /WebSocket/.test(reason);
     $('#failTitle').textContent = refused ? '控制通道未建立' : '连接失败';
     $('#failWhere').textContent = (State.robot ? State.robot.name : 'Microduck') + ' · ' + host;
@@ -590,6 +594,8 @@
 
   function driveBlocked() {
     if (State.conn !== 'connected') return '控制通道未建立 · 摇杆已禁用';
+    // 技能执行期间摇杆让位：robot.move 与技能会抢同一个策略
+    if (State.skillRun) return '正在执行技能 · 摇杆暂时锁住';
     const state = driveState();
     if (state === 'unhomed') return '还没站稳：robot.move 会被拒绝（not home yet）';
     if (state === 'idle') return '策略未启动：robot.move 会被接受却不会动 · 按「驱动」';
@@ -654,8 +660,9 @@
     if (link) { link.tell('robot.move', { vx: 0, vy: 0, vyaw: 0 }); }
   }
 
-  function stopNow(why) {
+  function stopNow(why, quiet) {
     State.twist = { vx: 0, vy: 0, vyaw: 0 };
+    clearSkillRun();
     if (padMove) { padMove.x = 0; padMove.y = 0; padMove.knob.style.transform = 'translate(0px,0px)'; }
     if (padTurn) { padTurn.x = 0; padTurn.y = 0; padTurn.knob.style.transform = 'translate(0px,0px)'; }
     $('#roVx').textContent = 'vx 0.00';
@@ -665,7 +672,7 @@
     link.tell('robot.move', { vx: 0, vy: 0, vyaw: 0 });
     link.tell('robot.stop', {});
     note('STOP ' + (why || ''));
-    toast('已发 robot.stop');
+    if (!quiet) toast('已发 robot.stop');
   }
 
   function showDriveBanner(title, detail) {
@@ -836,8 +843,156 @@
 
   let skillFilter = 'all';
 
+  /* ── 驾驶页技能浮层 ───────────────────────────────────────
+     技能的「列出」和「执行」都在驾驶页内完成：不旋转、不换页。
+     名字是配置给的任意字符串（`pub type Skill = String`），所以图标只能
+     「已知名/关键字匹配 + 兜底」，不能假设技能只有五个。 */
+  const SKILL_LOOK = [
+    { re: /^kick_left$/i, icon: 'i-kick', label: '左踢' },
+    { re: /^kick_right$/i, icon: 'i-kick', label: '右踢' },
+    { re: /kick|step|chass/i, icon: 'i-kick', label: '踢' },
+    { re: /pick|grab|grasp/i, icon: 'i-pick', label: '捡起' },
+    { re: /sit|seat|down|rest/i, icon: 'i-sit', label: '坐/站' },
+    { re: /roll|flip|tumble|somersault|roulade/i, icon: 'i-roll', label: '翻滚' },
+    { re: /wave|wag|nod|shake|hello|hand|^(hi|hey)$/i, icon: 'i-wave', label: '招手' },
+    { re: /dance|sing|sound|quack|^(yes|no)$|sad|happy|angry|love|cute/i, icon: 'i-note', label: '' },
+  ];
+
+  function skillLook(name) {
+    const key = String(name);
+    for (const k of SKILL_LOOK) {
+      if (k.re.test(key)) return { icon: k.icon, label: k.label || key };
+    }
+    return { icon: 'i-spark', label: key };
+  }
+
+  /** `robot.skills` 的两张表合并成一行：表里的技能带时长，daemon 自带的不带。 */
+  function skillRows() {
+    const data = State.skills || {};
+    const rows = [];
+    (data.skills || []).forEach((s) => rows.push({ name: s.name, dur: s.duration, kind: 'table' }));
+    (data.built_in || []).forEach((n) => {
+      if (!rows.some((r) => r.name === n)) rows.push({ name: n, dur: null, kind: 'builtin' });
+    });
+    return rows;
+  }
+
+  function toggleSkillPalette() {
+    if (State.skillPal) { closeSkillPalette(); return; }
+    State.skillPal = true;
+    const pal = $('#skillPal');
+    if (pal) { pal.classList.add('on'); pal.setAttribute('aria-hidden', 'false'); }
+    $('#btnSkills').classList.add('on');
+    renderSkillPalette();
+    loadSkills();
+  }
+
+  function closeSkillPalette() {
+    State.skillPal = false;
+    const pal = $('#skillPal');
+    if (pal) { pal.classList.remove('on'); pal.setAttribute('aria-hidden', 'true'); }
+    const btn = $('#btnSkills');
+    if (btn) btn.classList.remove('on');
+  }
+
+  function clearSkillRun() {
+    if (!State.skillRun) return;
+    if (State.skillRun.timer) clearInterval(State.skillRun.timer);
+    State.skillRun = null;
+    if (State.view === 'drive') applyDriveLayout();
+    if (State.skillPal) renderSkillPalette();
+  }
+
+  function startSkillRun(name, seconds) {
+    clearSkillRun();
+    // 自带技能没有时长（daemon 自己驱动，表里不写），给一个上限让进度条与锁有一个尽头
+    const ms = Math.max(800, Math.round((seconds || 4) * 1000));
+    State.skillRun = { name: name, ms: ms, start: Date.now(), timer: null };
+    State.skillRun.timer = setInterval(() => {
+      const run = State.skillRun;
+      if (!run) return;
+      const done = Date.now() - run.start;
+      const bar = document.querySelector('#skGrid .skrun .pbar i');
+      if (bar) bar.style.width = Math.min(100, (done / run.ms) * 100).toFixed(1) + '%';
+      if (done >= run.ms) clearSkillRun();
+    }, 100);
+    renderSkillPalette();
+    applyDriveLayout();
+  }
+
+  function renderSkillPalette() {
+    const grid = $('#skGrid');
+    const foot = $('#skFoot');
+    const note = $('#skNote');
+    if (!grid || !foot || !note) return;
+
+    if (State.skillRun) {
+      const look = skillLook(State.skillRun.name);
+      grid.innerHTML = '<div class="skrun"><svg class="ic"><use href="#' + look.icon + '"/></svg>' +
+        '<div class="skrmeta"><b>正在执行 · ' + escapeHtml(look.label) + '</b>' +
+        '<div class="pbar"><i style="width:0"></i></div></div>' +
+        '<button class="ministopper" id="skRunStop">STOP</button></div>';
+      const stop = $('#skRunStop');
+      if (stop) stop.onclick = () => { stopNow('技能中止'); toast('已发 robot.stop'); };
+      foot.classList.remove('on');
+      return;
+    }
+
+    const rows = skillRows();
+    if (State.conn !== 'connected' && !State.__palStub) {
+      grid.innerHTML = '<div class="skmsg">未连接控制通道：技能只能在 <b>8443</b> 上调（BLE 侧拒绝驾驶类调用）。</div>';
+      foot.classList.remove('on');
+      return;
+    }
+    if (!State.skills) {
+      grid.innerHTML = '<div class="skmsg">正在读 <b>robot.skills</b>…</div>';
+      foot.classList.remove('on');
+      return;
+    }
+    if (!rows.length) {
+      grid.innerHTML = '<div class="skmsg">这台机器人<b>没有技能</b>：策略集里没有技能网络，' +
+        '`robot.skills` 返回空。行走、站立在顶栏，不在技能里。</div>';
+      foot.classList.add('on');
+      note.textContent = State.skillsError || 'robot.skills · 0 个';
+      return;
+    }
+
+    grid.innerHTML = rows.map((r) => {
+      const look = skillLook(r.name);
+      const dur = (r.dur === null || r.dur === undefined) ? '' : Math.round(r.dur) + 's';
+      return '<button class="sk" data-skill="' + escapeHtml(r.name) + '" title="' + escapeHtml(r.name) + '">' +
+        (dur ? '<span class="sdur">' + dur + '</span>' : '') +
+        '<svg class="ic"><use href="#' + look.icon + '"/></svg>' +
+        '<b>' + escapeHtml(look.label) + '</b></button>';
+    }).join('');
+    Array.from(grid.querySelectorAll('.sk')).forEach((el) => { el.onclick = () => confirmSkill(el.dataset.skill); });
+
+    const state = driveState();
+    foot.classList.add('on');
+    note.textContent = state === 'driving'
+      ? rows.length + ' 个可用 · 点图标执行（会先确认）'
+      : (state === 'unhomed' ? '还没站稳：robot.do 会回「正在回位」'
+        : (state === 'idle' ? '策略未启动：robot.do 会回「press Start」' : '还没读到 robot.policies'));
+  }
+
+  /** 只更新浮层底部那行说明，不重画瓦片 —— 瓦片每 2 s 重画一次会吃掉滚动位置和正在按下的手指。 */
+  function updateSkillFoot() {
+    const note = $('#skNote');
+    const foot = $('#skFoot');
+    if (!note || !foot || !State.skillPal || State.skillRun) return;
+    const rows = skillRows();
+    if (!rows.length) return;
+    const state = driveState();
+    foot.classList.add('on');
+    note.textContent = state === 'driving'
+      ? rows.length + ' 个可用 · 点图标执行（会先确认）'
+      : (state === 'unhomed' ? '还没站稳：robot.do 会回「正在回位」'
+        : (state === 'idle' ? '策略未启动：robot.do 会回「press Start」' : '还没读到 robot.policies'));
+  }
+
   async function loadSkills() {
     if (!link || State.conn !== 'connected') { renderSkills(); return; }
+    if (State.conn === 'connected') State.__palStub = false;
     const out = await link.call('robot.skills', {}, 8000);
     if (out.ok) {
       State.skills = out.result || { skills: [], built_in: [] };
@@ -849,6 +1004,7 @@
     if (policies.ok && policies.result) State.policies = policies.result;
     renderSkills();
     renderSettings();
+    if (State.skillPal) renderSkillPalette();
   }
 
   function renderSkills() {
@@ -921,29 +1077,42 @@
   }
 
   function confirmSkill(name) {
-    infoSheet('执行技能 ' + name, 'robot.do · 机器人会动',
+    const look = skillLook(name);
+    infoSheet('执行技能 ' + look.label, 'robot.do · 机器人会动',
       '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-alert"/></svg><div>' +
-      '确认机器人周围没有人和障碍物。未站稳时会被拒绝，原因会原样显示。</div></div>',
+      '确认机器人周围没有人和障碍物。<b>策略未启动</b>或<b>正在回位</b>时会拒绝，原因原样显示。</div></div>',
       [{ label: '确认执行', kind: 'primary', run: () => runSkill(name) }, { label: '取消' }]);
   }
 
+  /**
+   * `robot.do {skill: name}`。
+   *
+   * 两处曾经都错了：参数键是 `skill`（`DoParams` 是 `deny_unknown_fields` 的，发 `name` 直接
+   * 解析失败），而拒绝是**正常结果**（`IntentResult{accepted:false,reason}`，`ok` 仍为 true），
+   * 所以拒绝也会被当成「已接受」。两者都只会在真机上暴露，静态看不出来。
+   */
   async function runSkill(name) {
     if (!link || State.conn !== 'connected') { toast('未连接'); return; }
-    const out = await link.call('robot.do', { name: name }, 12000);
-    if (out.ok) {
-      toast('robot.do ' + name + ' 已接受');
+    const look = skillLook(name);
+    stopNow('执行技能前先清零', true);
+    const out = await link.call('robot.do', { skill: name }, 12000);
+    const refused = out.ok && out.result && out.result.accepted === false;
+    if (out.ok && !refused) {
+      toast('robot.do ' + look.label + ' 已接受');
+      const row = skillRows().find((r) => r.name === name);
+      startSkillRun(name, row ? row.dur : null);
       $('#runningCard').innerHTML = '<div class="card running-card"><div class="ricon2">🦆</div>' +
-        '<div class="rmeta3"><div class="rtop"><b>正在执行 · ' + escapeHtml(name) + '</b><span class="pill accent">robot.do</span></div>' +
+        '<div class="rmeta3"><div class="rtop"><b>正在执行 · ' + escapeHtml(look.label) + '</b><span class="pill accent">robot.do</span></div>' +
         '<div class="pbar"><i style="width:62%"></i></div><small class="mono">' + escapeHtml(JSON.stringify(out.result || {}).slice(0, 80)) + '</small></div>' +
         '<button class="ministopper" id="miniStop">STOP</button></div>';
       const stop = $('#miniStop');
       if (stop) stop.onclick = () => stopNow('技能中止');
-    } else {
-      const text = rpcErrorText(out.error);
-      infoSheet('robot.do — ' + text, '协议拒绝原样透出',
-        '<div class="errbox"><b>' + escapeHtml(text) + '</b><p>这是机器人自己给的答案，没有翻译。</p></div>',
-        [{ label: '知道了', kind: 'primary' }]);
+      return;
     }
+    const text = refused ? (out.result.reason || '未给原因') : rpcErrorText(out.error);
+    infoSheet('robot.do — ' + text, refused ? '机器人拒绝了这次技能' : '协议拒绝原样透出',
+      '<div class="errbox"><b>' + escapeHtml(text) + '</b><p>这是机器人自己给的答案，没有翻译。</p></div>',
+      [{ label: '知道了', kind: 'primary' }]);
   }
 
   /* ── 06 设置 ──────────────────────────────────────────── */
@@ -1295,7 +1464,8 @@
         '<b>机器人会立刻软倒。</b>要么有人在扶，要么它已经躺在地上。之后要先「站立」才能再驾驶。</div></div>',
         [{ label: '确认放松', kind: 'primary', run: () => relaxNow() }, { label: '取消' }]);
     };
-    $('#btnSkills').onclick = () => { show('skills'); loadSkills(); };
+    $('#btnSkills').onclick = () => toggleSkillPalette();
+    $('#skRefresh').onclick = () => { loadSkills(); toast('已刷新技能'); };
     $('#btnHealthRefresh').onclick = () => { pollOnce(); toast('已刷新'); };
     $('#btnSkillsRefresh').onclick = () => loadSkills();
 
@@ -1392,8 +1562,9 @@
     turnWrap.style.display = single ? 'none' : 'flex';
     $('#vbadge').style.display = State.settings.stats ? 'flex' : 'none';
     const state = driveState();
-    // 只有「站稳 + 策略在驱动」才放开摇杆：其余情况推了也不会动，锁住并说清原因
-    const blocked = State.conn !== 'connected' || state === 'unhomed' || state === 'idle';
+    // 只有「站稳 + 策略在驱动」才放开摇杆：其余情况推了也不会动，锁住并说清原因。
+    // 技能执行期间也锁住 —— 见 driveBlocked 的同一条理由。
+    const blocked = State.conn !== 'connected' || state === 'unhomed' || state === 'idle' || !!State.skillRun;
     $('#padMove').classList.toggle('disabled', blocked);
     $('#padTurn').classList.toggle('disabled', blocked);
     renderDriveActions();
@@ -1413,6 +1584,7 @@
     } else if (!State.lastError) {
       hideDriveBanner();
     }
+    updateSkillFoot();
   }
 
   /* ── 启动 ─────────────────────────────────────────────── */
@@ -1460,6 +1632,17 @@
     layout: () => applyDriveLayout(),
     // 只算不发：验证摇杆方向的符号，不产生任何报文。
     twist: (mx, my, turnX) => twistOf(mx || 0, my || 0, turnX || 0),
+    // 自测：用假技能表渲染浮层（验证布局与图标，不需要机器人真的有技能）。
+    palette: (names) => {
+      State.__palStub = true;
+      State.skills = { skills: (names || ['ground_pick', 'sit_toggle', 'kick_left', 'kick_right', 'roulade', 'wag']).map((n, i) => ({ name: n, duration: 1.5 + i })) };
+      State.skillsError = null;
+      if (!State.skillPal) toggleSkillPalette(); else renderSkillPalette();
+      return skillRows().length;
+    },
+    paletteClose: () => { State.__palStub = false; closeSkillPalette(); return State.skillPal; },
+    // 自测执行态：只画「正在执行」，**不**发 robot.do —— 用来验证进度条与摇杆锁定。
+    runUi: (name, seconds) => { startSkillRun(name || 'roulade', seconds === undefined ? 3 : seconds); return State.skillRun && State.skillRun.ms; },
     // 现场排查时重放一条 RPC（带参数）。和 App 走的是同一个 link.call，没有额外权限。
     rawCall: (method, params) => (link ? link.call(method, params || {}, 8000)
       : Promise.resolve({ ok: false, error: '未连接' })),
