@@ -17,7 +17,7 @@ function hasNative() {
 }
 
 /** 走「请求号 + 原生回调」的方法：ArkWeb 的 asyncMethodList 在这里不返回 Promise。 */
-const ASYNC_METHODS = { bleScan: 1, bleConnect: 1, bleCall: 1, bleDisconnect: 1 };
+const ASYNC_METHODS = { bleScan: 1, bleConnect: 1, bleCall: 1, bleDisconnect: 1, bleProbe: 1 };
 
 const nativePending = new Map();
 let nativeSeq = 1;
@@ -454,6 +454,7 @@ class Ble {
     this.device = null;
     this.connected = false;
     this.bonded = false;
+    this.encrypted = false;
     this.rpcSeq = 0;
     this.trail = [];
   }
@@ -474,13 +475,22 @@ class Ble {
     return (reply && reply.hits) || [];
   }
 
-  async connect(deviceId) {
-    const info = await nativeCall('bleConnect', deviceId);
+  async connect(deviceId, name) {
+    const info = await nativeCall('bleConnect', deviceId, name || '');
     this.device = deviceId;
     this.connected = true;
+    // `bonded` 是**系统里有没有这条配对记录**（读 `getPairState`），不是「这次有没有配对」。
     this.bonded = !!(info && info.bonded);
-    this.trail.push('connected ' + deviceId + ' bonded=' + this.bonded);
+    // `encrypted` 是这条 GATT 链路是否真的加密了。btd 跑 `--insecure-no-pairing` 时为 false，
+    // 即使系统里已配对也一样 —— 两件事必须分开说，否则界面会自相矛盾。
+    this.encrypted = !!(info && info.encrypted);
+    this.trail.push('connected ' + deviceId + ' bonded=' + this.bonded + ' encrypted=' + this.encrypted);
     return info;
+  }
+
+  /** 自测：把 `getServices()` 的时序量出来（自己连接、自己断开）。 */
+  async probe(deviceId) {
+    return await nativeCall('bleProbe', deviceId || this.device || '');
   }
 
   async call(method, params, timeoutMs) {

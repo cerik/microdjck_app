@@ -29,7 +29,7 @@
     net: null,
     video: null,
     skills: null,
-    ble: { phase: 'idle', device: null, authed: false, networks: [], selected: null, message: '', error: '' },
+    ble: { phase: 'idle', mode: 'ble', pskVisible: false, device: null, authed: false, networks: [], selected: null, message: '', error: '' },
     settings: Store.read('settings', { single: false, stats: true }),
     last: Store.read('last', null),
     trail: [],
@@ -1128,7 +1128,9 @@
     const h = State.health;
     $('#settingsSub').textContent = (State.robot ? State.robot.name : '未连接') + ' · 当前会话';
     $('#pairPill').innerHTML = '<svg class="ic"><use href="#i-shield"/></svg>' +
-      (ble.connected ? (ble.bonded ? 'BLE 已配对' : 'BLE 已连') : (State.conn === 'connected' ? 'WebRTC' : '未连接'));
+      (ble.connected
+        ? ((ble.bonded ? 'BLE 已配对' : 'BLE 已连') + (ble.encrypted ? '' : ' · 未加密'))
+        : (State.conn === 'connected' ? 'WebRTC' : '未连接'));
     $('#setName').textContent = robotName();
     $('#setAddr').textContent = State.robot
       ? State.robot.host + ' · ' + (State.hello && State.hello.daemon_version ? '固件 ' + State.hello.daemon_version : '固件 —')
@@ -1142,11 +1144,18 @@
     $('#setDrive').className = 'pill ' + (ds === 'driving' ? 'ok' : (ds === 'idle' ? 'warn' : ''));
     $('#setBat').textContent = h && h.percent !== null ? Math.round(h.percent) + '%' : '—';
     $('#setVolt').textContent = h && h.volts !== null ? fixed(h.volts, 2) + ' V' : '—';
-    $('#rowWifiSub').textContent = State.net && State.net.ssid
+    const online = !!(State.net && State.net.state === 'connected');
+    $('#rowWifiSub').textContent = online
       ? State.net.ssid + ' · ' + (State.net.signal === undefined ? '—' : State.net.signal + '%') + ' · ' +
-        (State.net.ip4 || '无地址') + ' · 更换需要蓝牙'
-      : (ble.connected ? '蓝牙已连接 · 可开始扫描' : '需要蓝牙配网');
-    $('#rowBtState').textContent = ble.connected ? (ble.bonded ? '已配对' : '已连接') : '未连接';
+        (State.net.ip4 || '无地址')
+      : '鸭子不在线 —— 换网络只能走蓝牙';
+    const wifiBadge = $('#rowWifiBadge');
+    if (wifiBadge) wifiBadge.textContent = online ? '直接更换' : '需要蓝牙';
+    // 两个事实分开报：`bonded` = 手机系统里有没有这台鸭子的配对记录；
+    // `encrypted` = 这条链路有没有加密（btd 跑 --insecure-no-pairing 时一定是 false）。
+    $('#rowBtState').textContent = ble.connected
+      ? ((ble.bonded ? '已配对' : '已连接') + (ble.encrypted ? '' : ' · 未加密'))
+      : '未连接';
     $('#tgSingle').classList.toggle('on', !!State.settings.single);
     $('#tgStats').classList.toggle('on', !!State.settings.stats);
     $('#rowStatsSub').textContent = State.video && State.video.decoded > 0
@@ -1163,17 +1172,72 @@
   /* ── 02 配网 ──────────────────────────────────────────── */
 
   let provStep = 1;
+  let bleKeepalive = null;
 
-  function openProvision(hit) {
+  /**
+   * 配网页开着的时候每 10 s 发一次 `hello`。
+   *
+   * 真机上 BLE 链路**空着 30 秒左右就会被断开**（hilog：`state=0 reason=2`，18:22:09 连上、
+   * 18:22:37 掉线，中间一个字节都没发）。配网偏偏是个慢动作：找 SSID、输密码，很容易超过 30 s，
+   * 一到那一步链路已经没了，后面的 `system.authenticate` 就永远等不到回音。
+   * `hello` 是认证前唯一允许的调用，正好拿来当心跳。
+   */
+  function startBleKeepalive() {
+    stopBleKeepalive();
+    bleKeepalive = setInterval(async () => {
+      if (!ble.connected || State.view !== 'provision') return;
+      const out = await ble.call('hello', { api_version: API_VERSION }, 5000);
+      if (!out.ok) {
+        State.ble.error = '蓝牙链路断了：' + rpcErrorText(out.error) + '（重新点一次机器人那行）';
+        stopBleKeepalive();
+        renderProvision();
+      }
+    }, 10000);
+  }
+
+  function stopBleKeepalive() {
+    if (bleKeepalive) clearInterval(bleKeepalive);
+    bleKeepalive = null;
+  }
+
+  /**
+   * 换 Wi-Fi 有两条路，走哪条取决于鸭子还能不能用现在的网络够到。
+   *
+   * - `lan`：鸭子已经在线 → 就用这条 WebSocket 直连改，扫网 6 秒、换网几秒，人不用站到旁边。
+   * - `ble`：鸭子没网（新环境、第一次、被搬走过）→ 只能靠近它走 BLE：扫描→连接→认证。
+   *
+   * 先把两条都留成同一个页面，因为「选网 + 输密码 + 连接」这几屏完全一样；差别只在通道和前两步。
+   */
+  function lanUsable() {
+    return !!(link && link.dc && link.dc.readyState === 'open');
+  }
+
+  /** 配网页当前该用哪条通道发 RPC。两者签名一致，所以调用处不用分支。 */
+  function provChannel() {
+    return State.ble.mode === 'lan' ? link : ble;
+  }
+
+  function openProvision(hit, mode) {
+    // 从哪个页面进来的，返回就回哪儿：从「设置」点进来却退到「发现」，会让人以为走错了。
+    State.ble.from = document.body.dataset.view === 'provision' ? 'settings' : (document.body.dataset.view || 'discover');
+    State.ble.mode = (mode === 'lan' && lanUsable()) ? 'lan' : 'ble';
     State.ble.phase = 'idle';
     State.ble.device = hit || null;
     State.ble.networks = [];
     State.ble.selected = null;
-    State.ble.message = hit ? '准备连接 ' + (hit.name || hit.id) : '扫描 BLE 广播';
-    provStep = 1;
+    State.ble.message = State.ble.mode === 'lan'
+      ? '通过局域网扫描附近的 Wi-Fi'
+      : (hit ? '准备连接 ' + (hit.name || hit.id) : '扫描 BLE 广播');
+    // 这三项必须清：上一次会话的 authed/hello 留着，会让「认证并读取网络」按钮在还没连上
+    // 的时候就是可用的（真机上就这么空点过一次，然后对着一个没连上的链路发 RPC）。
+    State.ble.authed = false;
+    State.ble.hello = null;
+    State.ble.error = '';
+    provStep = State.ble.mode === 'lan' ? 3 : 1;
     show('provision');
     renderProvision();
-    if (hit) runProvisionConnect(hit);
+    if (State.ble.mode === 'lan') runProvisionScanNet();
+    else if (hit) runProvisionConnect(hit);
     else runProvisionScan();
   }
 
@@ -1190,9 +1254,27 @@
   function renderProvision() {
     const body = $('#provBody');
     const b = State.ble;
-    $('#provState').innerHTML = '<i class="dot"></i>' + (ble.connected ? (ble.bonded ? '已配对' : '已连接') : '未连接');
-    $('#provState').className = 'pill ' + (ble.connected ? 'ok' : '');
-    $('#provSub').textContent = b.device ? (b.device.name || b.device.id) : '选择机器人';
+    const lan = b.mode === 'lan';
+    const online = !!(State.net && State.net.state === 'connected');
+    $('#provState').innerHTML = '<i class="dot"></i>' + (lan
+      ? (online ? '在线 · ' + (State.net.ssid || '已连网') : '局域网未连接')
+      : (ble.connected
+        ? ((ble.bonded ? '已配对' : '已连接') + (ble.encrypted ? '' : ' · 未加密'))
+        : '未连接'));
+    $('#provState').className = 'pill ' + ((lan ? online : ble.connected) ? 'ok' : '');
+    $('#provSub').textContent = lan
+      ? (State.robot ? State.robot.host : '走当前网络')
+      : (b.device ? (b.device.name || b.device.id) : '选择机器人');
+    const title = $('#provTitle');
+    if (title) title.textContent = lan ? '更换 Wi-Fi' : '蓝牙配网';
+    const footHint = $('#provFootHint');
+    if (footHint) {
+      footHint.textContent = lan
+        ? '密码只在这条局域网连接上发给鸭子，不经过云端。换完网回「发现」页重新连它。'
+        : 'Wi-Fi 密码只走蓝牙，不经过云端。配网成功后请断开蓝牙，改走 8443 驾驶。';
+    }
+    // 局域网这条路没有「蓝牙 / 认证」两步：把四条步骤条摆在那儿只会让人以为还差什么。
+    $('#provSteps').style.display = lan ? 'none' : '';
     setStep(provStep);
 
     if (!hasNative()) {
@@ -1238,7 +1320,11 @@
         '<input id="provPin" type="number" inputmode="numeric" maxlength="6" value="' + (Store.read('pin', '000000')) + '"></div>';
       html += '<button class="btn primary" style="margin-top:10px" id="provAuth"' +
         (ble.connected ? '' : ' disabled') + '>认证并读取网络</button>';
-      html += '<div class="wifinote"><svg class="ic"><use href="#i-lock"/></svg><span>第一次连接时系统会弹配对框。<b>配对成功不等于认证成功</b>，还要这一步的 PIN。</span></div>';
+      html += '<div class="wifinote"><svg class="ic"><use href="#i-lock"/></svg><span>' +
+        (ble.encrypted
+          ? '这条蓝牙链路已加密。认证还要下一步的 PIN。'
+          : '<b>这条蓝牙链路没有加密</b>（机器人当前不要求配对），所以 WiFi 密码在蓝牙上是明文' +
+            '——只在家里配，别在公共场所用。认证还要下一步的 PIN。') + '</span></div>';
     } else {
       html += '<div class="secrow"><h2>附近的 Wi-Fi</h2><span class="more">' + (b.scanningNet ? '扫描中…' : (b.networks.length + ' 个')) + '</span></div>';
       html += '<div class="netlist">';
@@ -1257,11 +1343,16 @@
       }
       html += '</div>';
       if (b.selected && b.selected.security !== 'open') {
-        html += '<div class="field"><div class="flabel"><span>密码（' + escapeHtml(b.selected.security) + '）</span><span id="pskLen">0 字符</span></div>' +
-          '<input id="provPsk" type="password" autocomplete="off"></div>';
+        html += '<div class="field"><div class="flabel"><span>密码（' + escapeHtml(b.selected.security) + '）</span>' +
+          '<span class="flright"><span id="pskLen">0 字符</span>' +
+          '<button class="eyebtn" id="pskEye">' + (b.pskVisible ? '隐藏' : '显示') + '</button></span></div>' +
+          '<input id="provPsk" type="' + (b.pskVisible ? 'text' : 'password') + '" autocomplete="off" autocapitalize="off" autocorrect="off"></div>';
       }
       html += '<button class="btn primary" style="margin-top:10px" id="provJoin"' + (b.selected ? '' : ' disabled') + '>连接这个网络</button>';
-      html += '<div class="wifinote"><svg class="ic"><use href="#i-clock"/></svg><span>预计 6–12 秒 · 失败会保留当前网络，不会把机器人踢下线。</span></div>';
+      html += '<div class="wifinote"><svg class="ic"><use href="#i-' + (lan ? 'alert' : 'clock') + '"/></svg><span>' +
+        (lan
+          ? '切到别的网络后，这条局域网连接会断开——那是正常的。切完在「发现」页重新找鸭子。'
+          : '预计 6–12 秒 · 失败会保留当前网络，不会把机器人踢下线。') + '</span></div>';
     }
     body.innerHTML = html;
 
@@ -1278,6 +1369,7 @@
       ipOnly.onclick = async () => {
         const host = b.device && b.device.ip;
         if (!host) return;
+        stopBleKeepalive();
         await ble.disconnect();
         show('discover');
         connectTo(host, (b.device && b.device.name) || 'Microduck');
@@ -1292,6 +1384,18 @@
     const psk = $('#provPsk');
     if (psk) {
       psk.oninput = () => { const l = $('#pskLen'); if (l) l.textContent = psk.value.length + ' 字符'; };
+    }
+    // 就地改 type，不重画：重画会把这行已经输进去的密码清掉，而那正是用户想看的时候。
+    const eye = $('#pskEye');
+    if (eye) {
+      eye.onclick = () => {
+        const input = $('#provPsk');
+        if (!input) return;
+        b.pskVisible = input.type === 'password';
+        input.type = b.pskVisible ? 'text' : 'password';
+        eye.textContent = b.pskVisible ? '隐藏' : '显示';
+        input.focus();
+      };
     }
     const join = $('#provJoin');
     if (join) join.onclick = () => runProvisionJoin();
@@ -1315,17 +1419,23 @@
   async function runProvisionConnect(hit) {
     State.ble.device = hit;
     State.ble.error = '';
-    State.ble.message = '连接 ' + (hit.name || hit.id) + ' · 第一次会弹系统配对框';
+    State.ble.authed = false;
+    State.ble.networks = [];
+    State.ble.selected = null;
+    State.ble.message = '连接 ' + (hit.name || hit.id) + ' …';
     provStep = 1;
     renderProvision();
     try {
-      await ble.connect(hit.id);
-      State.ble.message = '已连接' + (ble.bonded ? '（已配对）' : '') + ' · 下一步认证';
+      await ble.connect(hit.id, hit.name);
+      State.ble.message = '已连接' + (ble.bonded ? '（系统里已配对）' : '') +
+        (ble.encrypted ? '' : ' · 链路未加密') + ' · 下一步认证';
       provStep = 2;
+      startBleKeepalive();
     } catch (e) {
-      State.ble.error = errorText(e) +
-        '。蓝牙这条链路在 HarmonyOS 上还没走通（服务发现 2900099），可以点上面「直接用 IP 连接」。';
+      // 不再在这里拼「蓝牙链路还没走通」这类判定 —— 真实原因已经在桥的报错里。
+      State.ble.error = errorText(e);
       State.ble.message = '';
+      stopBleKeepalive();
       await ble.disconnect();
     }
     renderProvision();
@@ -1361,7 +1471,7 @@
   async function runProvisionScanNet() {
     State.ble.scanningNet = true;
     renderProvision();
-    const out = await ble.call('net.scan', {}, 20000);
+    const out = await provChannel().call('net.scan', {}, 20000);
     State.ble.scanningNet = false;
     if (out.ok && out.result && Array.isArray(out.result.networks)) {
       State.ble.networks = out.result.networks;
@@ -1387,6 +1497,10 @@
     State.ble.message = 'net.connect ' + target.ssid + ' …';
     State.ble.error = '';
     renderProvision();
+    if (State.ble.mode === 'lan') {
+      await joinOverLan(target, params);
+      return;
+    }
     const out = await ble.call('net.connect', params, 30000);
     if (!out.ok) {
       State.ble.error = 'net.connect 失败：' + rpcErrorText(out.error);
@@ -1411,6 +1525,7 @@
       State.ble.message = '配网成功 · ' + ip + ' · 可以断开蓝牙去驾驶';
       State.last = { host: ip, name: (State.ble.device && State.ble.device.name) || 'Microduck', seenAt: Date.now() };
       Store.write('last', State.last);
+      stopBleKeepalive();
       await ble.disconnect();
       provStep = 4;
       renderProvision();
@@ -1421,6 +1536,35 @@
       State.ble.error = 'net.connect 返回成功但没有拿到 IP，用 net.status 再确认一次';
       renderProvision();
     }
+  }
+
+  /**
+   * 换网络走局域网时的收尾。
+   *
+   * 和 BLE 那条最大的不同：**鸭子一切网，我们脚下这条连接就断了**，`net.connect` 的回音多半
+   * 回不来。所以"没等到回音"不是失败，是预期；能做的只是把这一点讲清楚，并把人送回「发现」页。
+   */
+  async function joinOverLan(target, params) {
+    const out = await provChannel().call('net.connect', params, 12000);
+    const r = (out.ok && out.result) || {};
+    if (out.ok && r.outcome !== 'failed') {
+      State.ble.message = '已连上 ' + (r.ssid || target.ssid) + (r.ip4 ? ' · ' + r.ip4 : ' · 等 DHCP');
+      renderProvision();
+      infoSheet('已切换网络', (r.ssid || target.ssid) + (r.ip4 ? ' · ' + r.ip4 : ''),
+        '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-check"/></svg><div>' +
+        '鸭子已经换到新网络。回「发现」页重新找它。</div></div>',
+        [{ label: '去发现页', kind: 'primary', run: () => show('discover') }]);
+      return;
+    }
+    // 走到这儿有两种可能：真的失败了，或者连接只是被切网掐断了。两者在客户端分不出来，
+    // 所以不要写「失败」——那句话会让人以为鸭子下线了。
+    State.ble.message = '已发出，连接被切断';
+    renderProvision();
+    infoSheet('切换中', target.ssid,
+      '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-clock"/></svg><div>' +
+      '没等到回音（' + escapeHtml(rpcErrorText(out.error)) + '）。鸭子一旦离开当前网络，这条连接就断了，' +
+      '所以这是正常的。等十几秒，回「发现」页重新找它——找不到就走「蓝牙配网」。</div></div>',
+      [{ label: '去发现页', kind: 'primary', run: () => show('discover') }]);
   }
 
   /* ── 事件绑定 ─────────────────────────────────────────── */
@@ -1478,8 +1622,8 @@
       };
     });
 
-    $('#rowWifi').onclick = () => openProvision(null);
-    $('#rowBt').onclick = () => openProvision(null);
+    $('#rowWifi').onclick = () => openProvision(null, 'lan');
+    $('#rowBt').onclick = () => openProvision(null, 'ble');
     $('#rowSingle').onclick = () => {
       State.settings.single = !State.settings.single;
       Store.write('settings', State.settings);
@@ -1528,7 +1672,11 @@
         '</div></div>', [{ label: '关闭', kind: 'ghost' }]);
     };
 
-    $('#provBack').onclick = async () => { await ble.disconnect(); show('discover'); };
+    $('#provBack').onclick = async () => {
+      stopBleKeepalive();
+      await ble.disconnect();
+      show(State.ble.from === 'settings' ? 'settings' : 'discover');
+    };
     $('#failClose').onclick = () => closeSheet('failSheet');
     $('#failRetry').onclick = () => {
       closeSheet('failSheet');
@@ -1629,6 +1777,7 @@
     trail: () => State.trail.join('\n'),
     bleState: () => ble.state(),
     bleScan: (ms) => ble.scan(ms === undefined ? 6000 : ms),
+    bleProbe: (id) => ble.probe(id),
     // 供自测：不动机器人就能把「未站稳 / 未驱动」这两种界面状态重画一次
     layout: () => applyDriveLayout(),
     // 只算不发：验证摇杆方向的符号，不产生任何报文。

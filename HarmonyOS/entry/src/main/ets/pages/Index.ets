@@ -40,7 +40,7 @@ struct Index {
           object: this.api,
           name: 'DuckNative',
           methodList: ['appInfo', 'setOrientation', 'setKeepScreenOn', 'log', 'bleState',
-            'bleScan', 'bleConnect', 'bleCall', 'bleDisconnect'],
+            'bleScan', 'bleConnect', 'bleCall', 'bleDisconnect', 'bleProbe'],
           controller: this.controller
         })
         .onPageEnd(() => {

@@ -148,10 +148,17 @@ export class HostApi {
     }
   }
 
-  bleConnect(requestId: number, deviceId: string): void {
-    this.ble.connect(deviceId)
+  bleConnect(requestId: number, deviceId: string, name: string): void {
+    this.ble.connect(deviceId, name)
       .then((result: string) => this.deliver(requestId, result))
       .catch((e: BusinessError) => this.fail(requestId, `连接异常：${e.message}`));
+  }
+
+  /** 自测：`getServices()` 到底什么时候给表、什么时候报 2900099。自己连接、自己断开。 */
+  bleProbe(requestId: number, deviceId: string): void {
+    this.ble.probeServices(deviceId)
+      .then((result: string) => this.deliver(requestId, result))
+      .catch((e: BusinessError) => this.fail(requestId, `probe 异常：${e.message}`));
   }
 
   bleCall(requestId: number, method: string, paramsJson: string, timeoutMs: number): void {

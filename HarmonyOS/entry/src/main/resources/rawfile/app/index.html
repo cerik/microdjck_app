@@ -40,7 +40,7 @@
   <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12.5h3.5l2-5 3 10 2.5-6 1.7 3H21"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M4.9 7.9l1.9 1.1M17.2 15l1.9 1.1M4.9 16.1l1.9-1.1M17.2 9l1.9-1.1"/></symbol>
   <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M3.5 9a13 13 0 0 1 17 0M6.5 12.5a9 9 0 0 1 11 0M9.5 16a5 5 0 0 1 5 0"/><circle cx="12" cy="19" r=".9" fill="currentColor" stroke="none"/></symbol>
-  <symbol id="i-bt" viewBox="0 0 24 24"><path d="M9 6.5l6 5-6 5M15 6.5l-6 11"/><path d="M9 6.5V17.5"/></symbol>
+  <symbol id="i-bt" viewBox="0 0 24 24"><path d="M6.5 7.5L17.5 16.5L12 21V3L17.5 7.5L6.5 16.5"/></symbol>
   <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8.5h3L8.5 6.5h7L17 8.5h3V18H4V8.5Z"/><circle cx="12" cy="13" r="3.2"/></symbol>
   <symbol id="i-temp" viewBox="0 0 24 24"><path d="M10 13.5V5a2 2 0 1 1 4 0v8.5a4.5 4.5 0 1 1-4 0Z"/><path d="M12 10v5"/></symbol>
   <symbol id="i-battery" viewBox="0 0 24 24"><rect x="3" y="8" width="15" height="8" rx="2"/><path d="M20.5 11v2"/><path d="M5.5 10.5h4v3h-4z" fill="currentColor" stroke="none"/></symbol>
@@ -94,7 +94,7 @@
 
     <div class="inlinehint">
       <svg class="ic"><use href="#i-shield"/></svg>
-      <span>配网与更新只走蓝牙，驾驶只走 Wi-Fi 8443。机器人未站稳时 <b>robot.move</b> 会被拒绝，界面会原样显示原因。</span>
+      <span>配网走蓝牙或局域网，固件更新只走蓝牙；驾驶只走 Wi-Fi 8443。机器人未站稳时 <b>robot.move</b> 会被拒绝，界面会原样显示原因。</span>
     </div>
   </div>
 </main>
@@ -105,13 +105,13 @@
     <div class="phdr">
       <div style="display:flex;align-items:center;gap:10px;min-width:0">
         <button class="backbtn" id="provBack"><svg class="ic"><use href="#i-back"/></svg></button>
-        <div class="ptitle"><h1 style="font-size:16px">蓝牙配网</h1><p id="provSub">选择机器人</p></div>
+        <div class="ptitle"><h1 id="provTitle" style="font-size:16px">蓝牙配网</h1><p id="provSub">选择机器人</p></div>
       </div>
       <span class="pill" id="provState"><i class="dot"></i>未连接</span>
     </div>
 
     <div class="steps" id="provSteps">
-      <div class="st on" data-step="1"><i>1</i><b>配对</b></div>
+      <div class="st on" data-step="1"><i>1</i><b>蓝牙</b></div>
       <div class="line"></div>
       <div class="st" data-step="2"><i>2</i><b>认证</b></div>
       <div class="line"></div>
@@ -124,7 +124,7 @@
 
     <div class="inlinehint">
       <svg class="ic"><use href="#i-lock"/></svg>
-      <span>Wi-Fi 密码只走蓝牙，不经过云端。配网成功后请断开蓝牙，改走 8443 驾驶。</span>
+      <span id="provFootHint">Wi-Fi 密码只走蓝牙，不经过云端。配网成功后请断开蓝牙，改走 8443 驾驶。</span>
     </div>
   </div>
 </main>
@@ -276,13 +276,13 @@
       <div class="setlist">
         <button class="setrow" id="rowWifi">
           <span class="setico"><svg class="ic"><use href="#i-wifi"/></svg></span>
-          <div class="setmeta"><b>更换 Wi-Fi</b><small id="rowWifiSub">需要蓝牙配网</small></div>
-          <span class="setright lock"><svg class="ic"><use href="#i-lock"/></svg>需要蓝牙</span>
+          <div class="setmeta"><b>更换 Wi-Fi</b><small id="rowWifiSub">走当前网络，不需要蓝牙</small></div>
+          <span class="setright" id="rowWifiBadge">直接更换</span>
           <svg class="ic" style="width:14px;height:14px;color:#596571"><use href="#i-chev"/></svg>
         </button>
         <button class="setrow" id="rowBt">
           <span class="setico"><svg class="ic"><use href="#i-bt"/></svg></span>
-          <div class="setmeta"><b>蓝牙配对</b><small id="rowBtSub">扫描 → 配对 → 认证</small></div>
+          <div class="setmeta"><b>蓝牙配网</b><small id="rowBtSub">扫描 → 连接 → 认证</small></div>
           <span class="setright" id="rowBtState">未连接</span>
           <svg class="ic" style="width:14px;height:14px;color:#596571"><use href="#i-chev"/></svg>
         </button>

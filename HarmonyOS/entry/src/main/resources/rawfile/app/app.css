@@ -267,6 +267,14 @@ input:focus { border-color: rgba(255, 197, 61, .45); }
 
 .field { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--field); border: 1px solid var(--stroke); }
 .field .flabel { display: flex; align-items: center; justify-content: space-between; font-size: 9px; color: var(--faint); letter-spacing: .04em; margin-bottom: 6px; }
+.field .flabel .flright { display: flex; align-items: center; gap: 10px; }
+/* 「显示 / 隐藏」密码：手输 WiFi 密码打错了是常态，这个按钮得够大能点中 */
+.field .flabel .eyebtn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 58px; height: 30px; padding: 0 10px; margin: -6px -4px -6px 0;
+  border: 1px solid var(--stroke); border-radius: 999px; background: rgba(255, 255, 255, .04);
+  font: inherit; font-size: 10px; letter-spacing: .04em; color: var(--accent); cursor: pointer;
+}
 .field input { border: 0; background: transparent; padding: 0; height: 34px; font-size: 14px; }
 .wifinote { display: flex; gap: 7px; align-items: flex-start; margin-top: 9px; font-size: 9.5px; line-height: 1.5; color: var(--faint); }
 .wifinote .ic { width: 12px; height: 12px; color: #8A97A4; margin-top: 1px; flex: 0 0 auto; }

@@ -46,9 +46,15 @@ const fn = DuckNative[name]; fn(id);   // 报 bridge method can't be invoked on 
 | 环节 | 结果 |
 |---|---|
 | 扫描 + 广播解析（名字 / IPv4 / RSSI） | ✅ 可用 |
-| GATT 连接 | ✅ 可用，**但连接期间必须保持扫描** |
-| 服务发现 `getServices()` | ❌ 拿不到表（`2900099`） |
+| GATT 连接 | ✅ 可用，**但连接期间必须保持扫描**，且地址会变（见 3.2） |
+| 服务发现 `getServices()` | ✅ 可用，**但必须等 2 s 再调**（见 3.3） |
+| 读 / 订阅 RPC 特征 | ✅ 可用（btd 跑 `--insecure-no-pairing`；配对那条路断了，见 3.4） |
 | `ACCESS_BLUETOOTH` | 需运行时申请；未授予时扫描回 `201 Permission denied` |
+
+**2026-12-12 实测：蓝牙配网端到端通了。** 步骤：把板子的 WiFi profile 删掉（`nmcli con delete`），
+板子广播 `0.0.0.0` → 手机 BLE 连上 → PIN 认证 → `net.scan` 列出 18 个网络 → 选 `HOME-HW`、
+输密码 → `net.connect` 回 `配网成功 · 192.168.3.182`，板子上多了一个 `HOME-HW.nmconnection`。
+在此之前这条路上有三个互不相干的坑，全都只有真机能发现。
 
 ### 3.1 必须保持扫描再连
 
@@ -56,20 +62,93 @@ const fn = DuckNative[name]; fn(id);   // 报 bridge method can't be invoked on 
 没人拥有的地址，表现是 `state` 永远停在 CONNECTING，机器人侧连 HCI 事件都没有。
 现在的做法：连接期间保持扫描、连上再停（`BleCentral.connect` 的 `startScanRaw` / `endWarmScan`）。
 
-### 3.2 服务发现为什么会失败
+### 3.2 地址会变，变了要重扫（不是重试同一个地址）
 
-真机 `btmon` 抓到 ATT 层 **34 个请求 / 34 个响应**，一个都没丢——机器人侧是正常的。
-问题在鸿蒙这一侧：`getServices()` 只给缓存 **2 秒**，而它**每次调用都会重新发起一次
-`DiscoverServices`**，把上一次的发现打断。一次完整发现约 34 个 PDU × 50 ms 连接间隔 ≈ 2 s，
-正好贴着超时边界。
+btd **每结束一次会话就注销并重建 GATT 应用**，控制器随之给它一个新的随机地址：
 
-因此：**不要用「每 500 ms 重试一次」的写法**——那等于让发现永远跑不完（早先几十次失败里
-有一部分就是这么自己造成的）。现在是「只发起一次发现，等 6 秒再取」。
+```
+09:44:40 BLE registration ended; registering again after the retry delay retry_in=5s
+09:44:45 serving BLE bd_addr=...        ← 地址换了
+```
 
-这个限制没有绕过的最小改动；要根治只能在机器人侧缩短发现时间（更短的连接间隔或更小的 GATT 表）。
-在此之前，配网页保留「用广播里的 IP 直接连接」这条路——广播里本来就带着 IPv4。
+手机侧看到的就是 `D4:C6:…` → `40:83:…` 这样的跳变。拿旧地址去 `connect()`：`state` 停在
+CONNECTING 十秒超时，机器人侧连连接事件都没有。
 
-### 3.3 `ACCESS_BLUETOOTH` 是 user_grant
+所以 `connect()` 第一次失败后**重新扫一次、按名字找新地址**（`resolveFreshAddress`），
+而不是拿同一个地址再试一遍。**更不能在这里 `pairDevice`** —— 那正是「配对框弹两次」的来源
+（见 3.4）。
+
+### 3.3 `getServices()` 要等 2 秒，且不能连着调
+
+真机量出来的（`DuckDiag.bleProbe(deviceId)` 是这件事的自测入口，它会自己连、按
+2/3/6/12/18 s 五轮取样再断开）：
+
+| 调用的时机 | 结果 |
+|---|---|
+| 连上后立刻调（约 1 s） | `0` 个服务 |
+| 紧接着再调一次 | `2900099 Operation failed` |
+| 连上后**等 2 s** 再调，之后每隔 ≥2 s 再调 | **4 个服务，6–16 ms** |
+
+原因：链路建立后鸿蒙自己会做一次发现，1~2 s 内完成并放进缓存。缓存还空着的时候调
+`getServices()`，它立刻回空**并把发现重启**，紧接着的第二次调用就撞上这次重启。
+
+ATT 层一直是正常的 —— `btmon` 里 duck 的服务明确在 `0x0023–0x0026` 回了
+`UUID: Vendor specific (6f5d2a10-…)`。以前「服务发现 2900099 = 鸿蒙走不通」的结论是错的。
+
+### 3.4 配对：本来就谈得成，是三处配置让「没人应答」
+
+`btd` 的 RPC 特征是 `encrypt_read/encrypt_write`，连接一建立它就要加密链路，手机于是弹
+「蓝牙配对请求」。曾经抓到的失败长这样（`btmon` 原文）：
+
+```
+SMP: Pairing Request   (phone: IO=KeyboardDisplay, MITM, SC)
+SMP: Pairing Response  (duck:  IO=NoInputNoOutput, MITM, SC)
+@ MGMT Event: User Confirmation Request  Confirm hint: 0x01
+@ MGMT Command: User Confirmation NEGATIVE Reply        ← 1 ms 后
+SMP: Pairing Failed    Reason: Numeric comparison failed (0x0c)
+```
+
+以前把这段读成「`btd` 的 agent 不会被调用，只能改 `btd` 并重编」——**错的**。真正的原因是
+「我们测配对时，`btd` 正跑在不让它注册 agent 的模式里」：
+
+1. `--insecure-no-pairing` 下 `btd` **不注册 agent、也不设 `Pairable`**；
+2. bluetoothd 只从**默认 agent** 那里取 IO capability，没有 agent 就落回内核默认
+   `DisplayYesNo` → 配对请求带 MITM → SMP 选 **numeric comparison** 而不是 just-works →
+   bluetoothd 要 `RequestConfirmation`，**没人可问** → 那个 1 ms 的 `NEGATIVE` 是「缺席」；
+3. 板子的 `/etc/bluetooth/main.conf` 里 `JustWorksRepairing` 还是注释掉的默认 `never`
+   （`setup-board.sh` 那步从没在这块板子上跑过），而机器人侧还留着一条手机已经没有的旧 bond。
+
+2026-12-12 实测：补上 `JustWorksRepairing = always`、删掉孤儿 bond、`btd` 用默认的
+`--require-pairing` 启动，**同一台手机第一次就配对成功，只弹一次框**：
+
+```
+Error: Insufficient Encryption (0x0f)      ← 读加密特征被拒，配对就是从这里开始的
+SMP: Pairing Request / Pairing Response
+MGMT Command: User Confirmation Reply      ← 正面应答
+Encryption Change: Enabled with AES-CCM, size 16
+```
+
+journal 里第一次出现 `btd::agent: authorizing phone bond before PIN check`。
+
+对 App 的含义：
+
+- **不要调 `pairDevice`**。第一次受保护读/写会自己触发配对，弹一次框，这就是期望行为；
+- `waitBond()` 只等 `bondStateChange` 是对的；
+- 配对成功后链路是 AES-CCM 加密的，WiFi 密码不再是明文；
+- **`--require-pairing` 与 setup code（Noise）不冲突**，官方那套「bond 管加密链路 + Noise 管身份」
+  用现有 `btd` 就能跑，不需要重编 —— 前提是板子按 `setup-board.sh` 配好。
+
+还有一个运维坑：`systemctl restart bluetooth` 之后再启 `btd` 会卡在
+`Failed to register advertisement`，内核 `Opcode 0x2036 failed: -16`（EBUSY），
+必须**控制器断电重上电**（`bluetoothctl power off` / `power on`）才清掉。
+
+### 3.5 三个以前写错的结论
+
+- 「服务发现是鸿蒙的边界」—— 错。是调用时机（3.3）。
+- 「`pairDevice` 能兜住连接失败」—— 错。它既弹第二个框，又回 `2900099`，真正的兜底是重扫（3.2）。
+- 「配对是机器人侧 agent 的问题，只能改 `btd` 重编」—— 错。是板子配置 + 我们自己在跑不让注册 agent 的模式（3.4）。
+
+### 3.6 `ACCESS_BLUETOOTH` 是 user_grant
 
 没授予时 `bluetooth_service` 打 `check ACCESS_BLUETOOTH permission failed → StartScan failed`，
 App 侧只看到「扫到 0 台」。命令行授予（仅 debug 包）：
@@ -78,6 +157,43 @@ App 侧只看到「扫到 0 台」。命令行授予（仅 debug 包）：
 hdc shell bm dump -n com.microduck.app | Select-String accessTokenId    # 取 tokenId
 hdc shell "atm perm -g -i <tokenId> -p ohos.permission.ACCESS_BLUETOOTH"
 ```
+
+### 3.7 「扫描已在进行」曾经会永久卡死
+
+真机上报「扫描失败：扫描已在进行」，之后**每次**点扫描都是同一句，只能杀 App。原因不在蓝牙：
+
+```ts
+async scan(ms) {
+  if (this.scanning) return BridgeReply.fail('扫描已在进行');   // ← 就是这里
+```
+
+`this.scanning` 是手工维护的标志，而 `disconnect()` **从不复位它**。`connect()` 里任何一条提前
+返回的路径走出去，标志就永远留在 `true` 上，之后每次扫描都被这句守卫挡掉。
+
+两条修法（都在 `BleCentral.ets`）：
+
+- `scan()` **不再因为标志位拒绝**，而是强制接管：先 `stopScanRaw()` → 等 300 ms → 起自己的；
+  起不来再停一次、等 400 ms、重试一遍。标志位和系统里真实的扫描一旦失步，就得靠「先停再起」自愈。
+- `disconnect()` 里补 `this.scanning = false` + `stopScanRaw()` —— `connect()` 的每条提前返回
+  路径都从这儿出去。
+
+### 3.8 连上 20–40 秒后掉线、报「读取错误」，是机器人侧的孤儿 bond
+
+App 侧的症状：`state=1 → state=2`（连上了）、`mtu=517`，然后 `getServices` 第 1 轮回 0 个、
+第 2–4 轮全是 `2900099`；或者认证时 `system.authenticate` 永远等不到回音。手机日志里落一句
+`state=0 reason=2`，时间在连上后 18–40 秒之间。
+
+不是鸿蒙、不是扫描、也不是配网。是**手机留着它那半配对记录**时改用可解析私有地址（RPA），而
+`btd` 的 `watch_session_peer` 拿 RPA 去查 `Device1.Connected`，BlueZ 按身份地址存对象 —— 查空
+两次就判定「手机走了」，销毁会话，BlueZ 随即断链。板上 `bluetoothctl devices Paired` 里能看到
+手机、手机里已经忘了它，就是这个状态。
+
+```bash
+sudo bluetoothctl remove <手机地址>        # 手机侧那份留着无害，验证过
+```
+
+判据与代码在 [`microduck/docs/design/app-path-design.md` §8.8](../../../microduck/docs/design/app-path-design.md)。
+**不要**用「手机里删掉配对」当常规排查手段：清完反而会在板上留下孤儿 bond，正好制造这个症状。
 
 ## 4. 驾驶：`homed` / `enabled` 与 `robot.move` 的语义
 
@@ -164,6 +280,38 @@ sudo robotctl robot do hold_stand        # 需要 enabled 且 homed，否则回�
 名字取得诚实一点（`hold_stand`），它照样走完「列表 → 确认 → `robot.do` → 执行态 → 自动解锁」。
 换真技能时把这条删掉即可。
 
+### 4.3 换 Wi-Fi 有两个入口，走两条不同的路
+
+以前「设置 → 更换 Wi-Fi」和「设置 → 蓝牙配网」都调 `openProvision(null)`：两个入口一个去处，
+想换个 AP 也得站到鸭子旁边走一遍蓝牙。现在按「鸭子还能不能被当前网络够到」分开：
+
+| 入口 | 什么时候是对的 | 通道 | 前两步 |
+|---|---|---|---|
+| 更换 Wi-Fi | 鸭子在线 | 现有 LAN 连接（`net.status` 实测 110 ms、`net.scan` 6.3 s，都通） | 跳过蓝牙与认证 |
+| 蓝牙配网 | 鸭子没网（新环境、第一次、被搬走） | BLE 扫描 → 连接 → 认证 | 全走 |
+
+`openProvision(hit, mode)` 收第二个参数：`'lan'` 只有在 `link.dc.readyState === 'open'` 时
+才生效，否则回落到 `'ble'`——所以「更换 Wi-Fi」在鸭子离线时照样能用，只是退化成配网流程。
+
+**局域网这条路有一个必须讲清的后果**：鸭子一切网，脚下这条连接就断了，`net.connect` 的回音
+大概率回不来。所以 `joinOverLan` 把「没等到回音」当**正常结果**处理，提示回「发现」页重找，
+而不是报「配网失败」——那句话会让人以为鸭子下线了。
+
+界面上的三处配套改动：局域网模式下藏起「蓝牙 / 认证 / 选网 / 连接」四条步骤条并换标题
+（`#provTitle` 写「更换 Wi-Fi」）；`#provBack` 记住从哪进来就回哪（以前一律回「发现」）；
+设置页两行的副标题分别报「当前网络」和「BLE 状态」。
+
+### 4.4 WiFi 密码要能看得见
+
+手输密码打错是常态，所以密码框旁边有个「显示 / 隐藏」药丸按钮。两个细节：
+
+- **切换时只改 `input.type`，不重画界面。** 重画会把这行已经输进去的密码清空，而那正是用户
+  想看的时候。当前态存在 `State.ble.pskVisible`，重画时用它决定初始 `type` 和按钮文字。
+- **按钮要够大。** 第一版 23×19 px，脚本点三次都没中；现在 58×30，带边框和 `--accent` 颜色。
+
+配套：`autocomplete="off" autocapitalize="off" autocorrect="off"`，别让输入法把 WiFi 密码
+首字母大写。换选另一个网络时会重新渲染、已输入的密码被清掉（原有行为）。
+
 ## 5. 构建与工具
 
 ```powershell
@@ -191,6 +339,17 @@ python tools\make-icons.py                      # 重新生成图标
 
 不在图里画圆角：桌面会按系统形状裁切，画两层圆角会露馅。
 
+**界面里的 sprite 是手写的，`make-icons.py` 不管它。** 全部在
+`rawfile/app/index.html` 的 `<symbol id="i-…">` 里，统一走 `.ic`（`stroke: currentColor`、
+`fill: none`、`stroke-width: 1.8`、圆头圆角），所以新图标也必须是**描边**画法，不能塞实心图形。
+
+`i-bt` 曾经是一段乱画的折线（`M9 6.5l6 5-6 5M15 6.5l-6 11`），看着像个纸飞机。现在的标准蓝牙
+符文是一条连续折线，改一处全好（设置页那行、配网页设备列表用的是同一个 symbol）：
+
+```html
+<symbol id="i-bt" viewBox="0 0 24 24"><path d="M6.5 7.5L17.5 16.5L12 21V3L17.5 7.5L6.5 16.5"/></symbol>
+```
+
 ## 7. 已经修掉的显示问题（留个记录，别再犯）
 
 - 失败弹层曾经把**所有步骤**打叉：链路建立过之后才断（四步全 ✓）时，兜底分支连已经成功的
@@ -200,3 +359,6 @@ python tools\make-icons.py                      # 重新生成图标
 - 左摇杆左右相反：`vy` 少了一个负号，proto 里 `vy` 的正方向是「左」。见 §4.1。
 - 右盘的「左转 / 右转」曾经标在上下两端，与水平手势对不上，现在在左右两侧。
 - 点「技能」会转竖屏并离开驾驶页。现在是页内开合，见 §4.2。
+- 蓝牙配网曾经完全不通，且被归因成「鸿蒙的边界」。真因是调用时机与地址变化，见 §3.3 / §3.2。
+- 配对框弹**两次**：`connect()` 失败后会 `pairDevice`，而 btd 的 Security Request 已经让系统
+  弹了一次。现在失败只重扫，不再 `pairDevice`，见 §3.2 / §3.4。
