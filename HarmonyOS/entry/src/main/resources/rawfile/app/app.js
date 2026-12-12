@@ -1718,7 +1718,7 @@
         '鸿蒙端由 ArkWeb 承载，视频与控制走 WebRTC 8443，配网走 BLE。' +
         (State.hello ? '<br>机器人：' + escapeHtml(State.hello.daemon_version || '?') + ' · API ' + State.hello.api_version : '') +
         '</div></div>' +
-        '<div class="secrow" style="margin-top:14px"><h2>作者</h2></div>' + authorRows(),
+        '<div class="secrow" style="margin-top:14px"><h2>开发者信息</h2></div>' + authorRows(),
         [{ label: '关闭', kind: 'ghost' }]);
       $$('#infoBody .copybtn').forEach((el) => {
         el.onclick = async () => {
