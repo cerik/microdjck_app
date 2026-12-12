@@ -17,6 +17,14 @@
   const MAX_W = 1.2; // rad/s
   const INTENT_MS = 100;
 
+  // 「关于」里的联系方式。邮箱和微信号带复制按钮 —— 它们是拿去用的，不是拿来读的。
+  const AUTHOR = {
+    name: '崔工（五音智能）',
+    email: 'china_cczy@163.com',
+    wechat: 'CHINA-CZY',
+    city: '上海浦东'
+  };
+
   const State = {
     view: 'discover',
     robot: null,
@@ -88,6 +96,46 @@
 
   function openSheet(id) { $('#' + id).classList.add('on'); }
   function closeSheet(id) { $('#' + id).classList.remove('on'); }
+
+  /** 复制到剪贴板：ArkWeb 有 navigator.clipboard，不行就退回「选中 + execCommand」。 */
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;top:-100px;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try {
+        ok = !!(document.execCommand && document.execCommand('copy'));
+      } catch (e2) {
+        ok = false;
+      }
+      document.body.removeChild(ta);
+      return ok;
+    }
+  }
+
+  /** 「关于」里的作者块：值用等宽字体，邮箱和微信各带一个复制按钮。 */
+  function authorRows() {
+    const rows = [
+      { label: '作者', value: AUTHOR.name },
+      { label: '邮箱', value: AUTHOR.email, copy: true },
+      { label: '微信', value: AUTHOR.wechat, copy: true },
+      { label: '地址', value: AUTHOR.city }
+    ];
+    let html = '<div class="aboutrows">';
+    rows.forEach((r) => {
+      html += '<div class="arow"><span class="alabel">' + r.label + '</span>' +
+        '<span class="avalue' + (r.copy ? ' mono' : '') + '">' + escapeHtml(r.value) + '</span>' +
+        (r.copy ? '<button class="copybtn" data-copy="' + escapeHtml(r.value) + '">复制</button>' : '') +
+        '</div>';
+    });
+    return html + '</div>';
+  }
 
   function infoSheet(title, sub, bodyHtml, buttons) {
     $('#infoTitle').textContent = title;
@@ -1669,7 +1717,16 @@
         '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-shield"/></svg><div>' +
         '鸿蒙端由 ArkWeb 承载，视频与控制走 WebRTC 8443，配网走 BLE。' +
         (State.hello ? '<br>机器人：' + escapeHtml(State.hello.daemon_version || '?') + ' · API ' + State.hello.api_version : '') +
-        '</div></div>', [{ label: '关闭', kind: 'ghost' }]);
+        '</div></div>' +
+        '<div class="secrow" style="margin-top:14px"><h2>作者</h2></div>' + authorRows(),
+        [{ label: '关闭', kind: 'ghost' }]);
+      $$('#infoBody .copybtn').forEach((el) => {
+        el.onclick = async () => {
+          const ok = await copyText(el.getAttribute('data-copy') || '');
+          el.textContent = ok ? '已复制' : '复制失败';
+          setTimeout(() => { el.textContent = '复制'; }, 1500);
+        };
+      });
     };
 
     $('#provBack').onclick = async () => {

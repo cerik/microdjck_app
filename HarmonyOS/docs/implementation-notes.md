@@ -312,6 +312,15 @@ sudo robotctl robot do hold_stand        # 需要 enabled 且 homed，否则回�
 配套：`autocomplete="off" autocapitalize="off" autocorrect="off"`，别让输入法把 WiFi 密码
 首字母大写。换选另一个网络时会重新渲染、已输入的密码被清掉（原有行为）。
 
+### 4.5 「关于」里的作者信息
+
+设置 → 关于 里有一块作者信息：作者 / 邮箱 / 微信 / 地址。邮箱和微信号各带一个「复制」按钮 ——
+它们是拿去用的，不是拿来读的。
+
+- 联系方式集中在 `app.js` 顶部的 `AUTHOR` 常量，改只改那一处。
+- 复制走 `navigator.clipboard.writeText`，失败退回「临时 textarea + `execCommand('copy')`」；
+  和 `probe.html` 里那条能力自检是同一套，ArkWeb 上验证可用（点完按钮变「已复制」）。
+
 ## 5. 构建与工具
 
 ```powershell
