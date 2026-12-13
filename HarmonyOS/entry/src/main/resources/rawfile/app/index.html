@@ -42,6 +42,7 @@
   <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M3.5 9a13 13 0 0 1 17 0M6.5 12.5a9 9 0 0 1 11 0M9.5 16a5 5 0 0 1 5 0"/><circle cx="12" cy="19" r=".9" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-bt" viewBox="0 0 24 24"><path d="M6.5 7.5L17.5 16.5L12 21V3L17.5 7.5L6.5 16.5"/></symbol>
   <symbol id="i-hotspot" viewBox="0 0 24 24"><path d="M5 7.6a9.8 9.8 0 0 1 14 0"/><path d="M7.7 10.8a6 6 0 0 1 8.6 0"/><rect x="8.5" y="14.6" width="7" height="5" rx="1.5"/></symbol>
+  <symbol id="i-lang" viewBox="0 0 24 24"><path d="M3.6 6.2h8.2"/><path d="M7.7 4.2v2c0 3.5-2 6.6-4.8 8.3"/><path d="M4.6 10.4c1.3 2.2 3.1 3.8 5.4 4.7"/><path d="M12.4 20.6l3.6-9 3.6 9"/><path d="M13.8 17.4h4.4"/></symbol>
   <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8.5h3L8.5 6.5h7L17 8.5h3V18H4V8.5Z"/><circle cx="12" cy="13" r="3.2"/></symbol>
   <symbol id="i-temp" viewBox="0 0 24 24"><path d="M10 13.5V5a2 2 0 1 1 4 0v8.5a4.5 4.5 0 1 1-4 0Z"/><path d="M12 10v5"/></symbol>
   <symbol id="i-battery" viewBox="0 0 24 24"><rect x="3" y="8" width="15" height="8" rx="2"/><path d="M20.5 11v2"/><path d="M5.5 10.5h4v3h-4z" fill="currentColor" stroke="none"/></symbol>
@@ -313,6 +314,18 @@
     </div>
 
     <div class="setsec">
+      <div class="secrow"><h2>应用</h2></div>
+      <div class="setlist">
+        <button class="setrow" id="rowLang">
+          <span class="setico"><svg class="ic"><use href="#i-lang"/></svg></span>
+          <div class="setmeta"><b>语言</b><small id="rowLangSub">界面显示语言</small></div>
+          <span class="setright" id="rowLangState">简体中文</span>
+          <svg class="ic" style="width:14px;height:14px;color:#596571"><use href="#i-chev"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="setsec">
       <div class="secrow"><h2>系统</h2></div>
       <div class="setlist">
         <button class="setrow" id="rowUpdate">
@@ -412,6 +425,7 @@
 <div class="toast" id="toast"></div>
 
 <script src="core.js"></script>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

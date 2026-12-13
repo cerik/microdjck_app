@@ -1117,9 +1117,12 @@
       const state = s.error
         ? '<span class="pill bad">错误</span>'
         : (s.path ? '<span class="pill ok">' + escapeHtml(s.origin || '自定义') + '</span>' : '<span class="pill warn">空</span>');
+      // 路径和错误原文走 `mono`（不参与界面翻译）；没有路径时那半句是界面文案，不能进 `mono`，
+      // 否则切到英文之后整行只剩它还是中文。
+      const sub = s.error || s.path;
       return '<div class="setrow"><span class="setico"><svg class="ic"><use href="#i-spark"/></svg></span>' +
         '<div class="setmeta"><b>' + escapeHtml(s.slot) + '</b>' +
-        '<small class="mono">' + escapeHtml(s.error || s.path || '没有加载策略') + '</small></div>' +
+        '<small' + (sub ? ' class="mono"' : '') + '>' + escapeHtml(sub || '没有加载策略') + '</small></div>' +
         state + '</div>';
     }).join('');
     host.innerHTML = slots || '<div class="setrow"><div class="setmeta"><b>没有槽位</b></div></div>';
@@ -1214,6 +1217,8 @@
     $('#rowBtState').textContent = ble.connected
       ? ((ble.bonded ? '已配对' : '已连接') + (ble.encrypted ? '' : ' · 未加密'))
       : '未连接';
+    const langState = $('#rowLangState');
+    if (langState) langState.textContent = I18N.label();
     $('#tgSingle').classList.toggle('on', !!State.settings.single);
     $('#tgStats').classList.toggle('on', !!State.settings.stats);
     $('#rowStatsSub').textContent = State.video && State.video.decoded > 0
@@ -1359,7 +1364,7 @@
         b.devices.forEach((d, i) => {
           html += '<button class="net' + (b.device && b.device.id === d.id ? ' selected' : '') + '" data-ble="' + i + '">' +
             '<span class="nico"><svg class="ic"><use href="#i-bt"/></svg></span>' +
-            '<div class="nmeta"><b>' + escapeHtml(d.name || 'Microduck') + '</b>' +
+            '<div class="nmeta"><b data-i18n-skip>' + escapeHtml(d.name || 'Microduck') + '</b>' +
             '<small class="mono">' + escapeHtml(d.ip || '0.0.0.0') + ' · ' + d.rssi + ' dBm</small></div>' +
             (b.device && b.device.id === d.id ? '<span class="ncheck"><svg class="ic"><use href="#i-check"/></svg></span>' : '<span class="nlock"><svg class="ic"><use href="#i-chev"/></svg></span>') +
           '</button>';
@@ -1394,7 +1399,7 @@
           const ownAp = isOwnAccessPoint(n.ssid);
           html += '<button class="net' + (sel ? ' selected' : '') + '" data-net="' + i + '">' +
             '<span class="nico"><svg class="ic"><use href="#i-wifi"/></svg></span>' +
-            '<div class="nmeta"><b>' + escapeHtml(n.ssid || '(隐藏网络)') + '</b>' +
+            '<div class="nmeta"><b data-i18n-skip>' + escapeHtml(n.ssid || '(隐藏网络)') + '</b>' +
             '<small>' + n.signal + '% · ' + escapeHtml(n.security || 'unknown') + (n.saved ? ' · 已保存' : '') +
             (ownAp ? ' · 鸭子自己的热点' : '') + '</small></div>' +
             (sel ? '<span class="ncheck"><svg class="ic"><use href="#i-check"/></svg></span>' : (n.security && n.security !== 'open' ? '<span class="nlock"><svg class="ic"><use href="#i-lock"/></svg></span>' : '')) +
@@ -1783,6 +1788,33 @@
     openProvision(null, 'ble');
   }
 
+  /**
+   * 语言选择：三档（简体中文 / English / 跟随系统），切换后整页立刻换语言。
+   *
+   * 不给「重启生效」这种说法：渲染后的文本替换是即时的，而且切回来也要立刻能看懂 ——
+   * 选错语言不该变成一件要重开 App 才能改的事。
+   */
+  function openLangSheet() {
+    const cur = I18N.current();
+    const pick = (mode, label) => ({
+      label: label + (cur === mode ? ' · 当前' : ''),
+      kind: cur === mode ? 'primary' : 'ghost',
+      run: () => {
+        I18N.set(mode);
+        renderSettings();
+        toast('语言已切换');
+      }
+    });
+    // 选项名一律写它自己的语言：`简体中文` 永远是「简体中文」，不跟着界面语言变，
+    // 否则英文界面下三条都成了英文，谁也认不出哪条是自己的语言。
+    infoSheet('语言 / Language', '界面文字与提示语', '', [
+      pick('zh', '简体中文'),
+      pick('en', 'English'),
+      pick('auto', '跟随系统'),
+      { label: '取消', kind: 'ghost' }
+    ]);
+  }
+
   /* ── 事件绑定 ─────────────────────────────────────────── */
 
   let padMove = null;
@@ -1841,6 +1873,7 @@
     $('#rowWifi').onclick = () => openProvision(null, 'lan');
     $('#rowDirect').onclick = () => runDirectGateway();
     $('#rowBt').onclick = () => openProvision(null, 'ble');
+    $('#rowLang').onclick = () => openLangSheet();
     $('#rowSingle').onclick = () => {
       State.settings.single = !State.settings.single;
       Store.write('settings', State.settings);
@@ -1876,10 +1909,14 @@
       openProvision(null);
     };
     $('#rowDiag').onclick = () => {
-      const trail = State.trail.length ? State.trail.join('\n') : '还没有记录';
+      const empty = !State.trail.length;
+      const trail = empty ? '' : State.trail.join('\n');
       infoSheet('连接诊断', (State.robot ? State.robot.host : '—') + ' · 8443',
-        '<pre class="mono" style="max-height:46vh;overflow:auto;font-size:9.5px;line-height:1.6;margin:0;white-space:pre-wrap;color:#B9C4CF">' +
-        escapeHtml(trail) + '</pre>', [{ label: '关闭', kind: 'ghost' }]);
+        empty
+          ? '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-link"/></svg><div>' +
+            '还没有记录：连一次机器人，这里会按顺序列出四步链路里的每一步。</div></div>'
+          : '<pre class="mono" style="max-height:46vh;overflow:auto;font-size:9.5px;line-height:1.6;margin:0;white-space:pre-wrap;color:#B9C4CF">' +
+            escapeHtml(trail) + '</pre>', [{ label: '关闭', kind: 'ghost' }]);
     };
     $('#rowAbout').onclick = () => {
       infoSheet('关于 Microduck', 'App ' + appVersionText(),
@@ -1981,6 +2018,8 @@
     renderSkills();
     renderSettings();
     show('discover');
+    // 界面语言要在第一屏渲染之后再套一遍：静态标记和刚画出来的列表都在这次遍历里过一遍。
+    I18N.init();
     const deepView = () => {
       const deep = (location.hash || '').replace('#', '');
       if (deep === 'health' || deep === 'skills' || deep === 'settings' || deep === 'drive' || deep === 'discover') {
