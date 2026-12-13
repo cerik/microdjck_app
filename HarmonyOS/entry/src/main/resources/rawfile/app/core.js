@@ -8,7 +8,7 @@
  * BLE 不在这里：鸿蒙没有 Web Bluetooth，扫描/配对/认证/配网走原生桥，见 `Ble`。
  */
 
-const API_VERSION = 73; // `duck-ipc-proto::API_VERSION`（0.24.1 实测 hello 回 73）
+const API_VERSION = 74; // `duck-ipc-proto::API_VERSION`（74 = net.mode 起，直连网关）
 
 /* ── 原生桥 ─────────────────────────────────────────────── */
 

@@ -1199,6 +1199,16 @@
       : '鸭子不在线 —— 换网络只能走蓝牙';
     const wifiBadge = $('#rowWifiBadge');
     if (wifiBadge) wifiBadge.textContent = online ? '直接更换' : '需要蓝牙';
+    const directState = $('#rowDirectState');
+    if (directState) {
+      // The access point's gateway is the only host that means "the duck is serving its own
+      // network"; anything else is a robot joined to somebody else's.
+      // 断开时别写「直连中」：手机可能已经从那个热点上掉下来了（鸭子重启、或被顶掉），
+      // 而 `State.robot` 还留着最后一次的地址。
+      directState.textContent = State.robot && State.robot.host === '10.42.0.1'
+        ? (State.conn === 'connected' ? '直连中' : '已断开')
+        : '—';
+    }
     // 两个事实分开报：`bonded` = 手机系统里有没有这台鸭子的配对记录；
     // `encrypted` = 这条链路有没有加密（btd 跑 --insecure-no-pairing 时一定是 false）。
     $('#rowBtState').textContent = ble.connected
@@ -1262,6 +1272,8 @@
 
   /** 配网页当前该用哪条通道发 RPC。两者签名一致，所以调用处不用分支。 */
   function provChannel() {
+    // 只用于**读**（`net.scan` / `net.status`）：`net.connect`、`net.forget`、`net.mode`
+    // 这些写操作在 WebRTC 通道上是拒绝的（`mediad/src/route.rs`），只能走 BLE。
     return State.ble.mode === 'lan' ? link : ble;
   }
 
@@ -1318,7 +1330,7 @@
     const footHint = $('#provFootHint');
     if (footHint) {
       footHint.textContent = lan
-        ? '密码只在这条局域网连接上发给鸭子，不经过云端。换完网回「发现」页重新连它。'
+        ? '扫描走当前网络；真正下发要临时用蓝牙（手机就在旁边），密码不经过云端。换完网回「发现」页重新连它。'
         : 'Wi-Fi 密码只走蓝牙，不经过云端。配网成功后请断开蓝牙，改走 8443 驾驶。';
     }
     // 局域网这条路没有「蓝牙 / 认证」两步：把四条步骤条摆在那儿只会让人以为还差什么。
@@ -1379,10 +1391,12 @@
       if (b.networks.length) {
         b.networks.forEach((n, i) => {
           const sel = b.selected && b.selected.ssid === n.ssid;
+          const ownAp = isOwnAccessPoint(n.ssid);
           html += '<button class="net' + (sel ? ' selected' : '') + '" data-net="' + i + '">' +
             '<span class="nico"><svg class="ic"><use href="#i-wifi"/></svg></span>' +
             '<div class="nmeta"><b>' + escapeHtml(n.ssid || '(隐藏网络)') + '</b>' +
-            '<small>' + n.signal + '% · ' + escapeHtml(n.security || 'unknown') + (n.saved ? ' · 已保存' : '') + '</small></div>' +
+            '<small>' + n.signal + '% · ' + escapeHtml(n.security || 'unknown') + (n.saved ? ' · 已保存' : '') +
+            (ownAp ? ' · 鸭子自己的热点' : '') + '</small></div>' +
             (sel ? '<span class="ncheck"><svg class="ic"><use href="#i-check"/></svg></span>' : (n.security && n.security !== 'open' ? '<span class="nlock"><svg class="ic"><use href="#i-lock"/></svg></span>' : '')) +
           '</button>';
         });
@@ -1397,6 +1411,19 @@
           '<input id="provPsk" type="' + (b.pskVisible ? 'text' : 'password') + '" autocomplete="off" autocapitalize="off" autocorrect="off"></div>';
       }
       html += '<button class="btn primary" style="margin-top:10px" id="provJoin"' + (b.selected ? '' : ' disabled') + '>连接这个网络</button>';
+      // 选它可以，但先说清楚会发生什么：鸭子是用 WiFi 去「加入」一个网络，
+      // 加入自己开着的那个热点，等于让 AP 让位给 station —— 热点消失，手机这条连接立刻断。
+      if (b.selected && isOwnAccessPoint(b.selected.ssid)) {
+        html += '<div class="wifinote" style="margin-top:10px"><svg class="ic"><use href="#i-alert"/></svg><span>' +
+          '这是<b>鸭子自己开着的热点</b>。让它「加入」自己，热点会被顶掉、手机立刻掉线 —— ' +
+          '想关热点请用「设置 → 无 Wi-Fi 直连」。</span></div>';
+      }
+      // 这里正是需要它的位置：网列表里没有用户想要的那个，或者干脆一个都没有。
+      // 只在 BLE 模式下给 —— 局域网模式说明鸭子已经在网上，用不着开热点。
+      if (!lan) {
+        html += '<button class="btn ghost" style="margin-top:10px" id="provAp">' +
+          '没有合适的 Wi-Fi？让鸭子自己开热点</button>';
+      }
       html += '<div class="wifinote"><svg class="ic"><use href="#i-' + (lan ? 'alert' : 'clock') + '"/></svg><span>' +
         (lan
           ? '切到别的网络后，这条局域网连接会断开——那是正常的。切完在「发现」页重新找鸭子。'
@@ -1447,6 +1474,8 @@
     }
     const join = $('#provJoin');
     if (join) join.onclick = () => runProvisionJoin();
+    const apBtn = $('#provAp');
+    if (apBtn) apBtn.onclick = () => raiseAccessPoint();
   }
 
   async function runProvisionScan() {
@@ -1516,6 +1545,24 @@
     await runProvisionScanNet();
   }
 
+  /**
+   * 用来**标注**鸭子自己开着的那个热点，不用于过滤：列表里照旧全给出来，选哪个由人决定。
+   * 名字从三个地方凑 —— BLE 广播名（配网页此刻最可靠的那个）、已连上的 system.info、上次连过的记录。
+   */
+  function isOwnAccessPoint(ssid) {
+    const s = (ssid || '').toLowerCase();
+    if (!s) return false;
+    const names = [];
+    if (State.ble && State.ble.device && State.ble.device.name) names.push(State.ble.device.name);
+    if (State.ble && State.ble.hello && State.ble.hello.name) names.push(State.ble.hello.name);
+    if (State.info && State.info.name) names.push(State.info.name);
+    if (State.robot && State.robot.name) names.push(State.robot.name);
+    for (let i = 0; i < names.length; i++) {
+      if (s === (String(names[i]) + '-ap').toLowerCase()) return true;
+    }
+    return /^duck-[0-9a-z]{4}-ap$/.test(s);
+  }
+
   async function runProvisionScanNet() {
     State.ble.scanningNet = true;
     renderProvision();
@@ -1546,17 +1593,29 @@
     State.ble.error = '';
     renderProvision();
     if (State.ble.mode === 'lan') {
-      await joinOverLan(target, params);
-      return;
+      // 局域网这条路只负责**扫描**。`net.connect` / `net.forget` 是「把鸭子搬走」的指令，
+      // WebRTC 通道按策略不发它们：实测 `net.forget` 回 `net.forget is not available over
+      // WebRTC`（`mediad/src/route.rs`）。所以下发这一步临时建一条 BLE 会话 —— 手机就在旁边。
+      State.ble.message = '用蓝牙下发 net.connect …';
+      renderProvision();
+      const session = await bleForNet();
+      if (!session.ok) {
+        State.ble.error = '这一步要靠近鸭子、用蓝牙完成（PIN 就是「蓝牙配网」页里填的那个）：' + session.error;
+        State.ble.message = '';
+        renderProvision();
+        return;
+      }
     }
     const out = await ble.call('net.connect', params, 30000);
     if (!out.ok) {
+      State.ble.message = '';
       State.ble.error = 'net.connect 失败：' + rpcErrorText(out.error);
       renderProvision();
       return;
     }
     const r = out.result || {};
     if (r.outcome === 'failed') {
+      State.ble.message = '';
       State.ble.error = '失败：' + (r.reason || 'other') + (r.detail ? ' · ' + r.detail : '');
       renderProvision();
       return;
@@ -1586,33 +1645,142 @@
     }
   }
 
+  /** 每次现生成的热点口令：够长、去掉容易看错的字符（0/o、1/l 这些要在系统 WiFi 框里手输）。 */
+  function randomPsk() {
+    const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+    const bytes = new Uint8Array(10);
+    crypto.getRandomValues(bytes);
+    let out = '';
+    for (let i = 0; i < bytes.length; i++) out += alphabet[bytes[i] % alphabet.length];
+    return out;
+  }
+
   /**
-   * 换网络走局域网时的收尾。
+   * 无 Wi-Fi 直连：让鸭子自己开热点，手机连它，代替开手机热点。
    *
-   * 和 BLE 那条最大的不同：**鸭子一切网，我们脚下这条连接就断了**，`net.connect` 的回音多半
-   * 回不来。所以"没等到回音"不是失败，是预期；能做的只是把这一点讲清楚，并把人送回「发现」页。
+   * 开和关都只走 BLE：`net.*` 里的写操作（connect / forget / mode）只有 btd 会转发，
+   * WebRTC 那条通道按设计不发配网指令（`mediad/src/route.rs`）。"手机已经连在 10.42.0.1 上，
+   * 用这条连接关掉就行"是错的 —— 实测那条链路上 `net.mode` 回的是 `unknown method`。
+   *
+   * 口诀每次现生成，不落盘、不印贴纸；服务端也不持久化这个模式，鸭子重启就回去 join。
    */
-  async function joinOverLan(target, params) {
-    const out = await provChannel().call('net.connect', params, 12000);
-    const r = (out.ok && out.result) || {};
-    if (out.ok && r.outcome !== 'failed') {
-      State.ble.message = '已连上 ' + (r.ssid || target.ssid) + (r.ip4 ? ' · ' + r.ip4 : ' · 等 DHCP');
-      renderProvision();
-      infoSheet('已切换网络', (r.ssid || target.ssid) + (r.ip4 ? ' · ' + r.ip4 : ''),
-        '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-check"/></svg><div>' +
-        '鸭子已经换到新网络。回「发现」页重新找它。</div></div>',
-        [{ label: '去发现页', kind: 'primary', run: () => show('discover') }]);
+  async function raiseAccessPoint() {
+    if (!ble.connected) {
+      toast('先连蓝牙并认证');
       return;
     }
-    // 走到这儿有两种可能：真的失败了，或者连接只是被切网掐断了。两者在客户端分不出来，
-    // 所以不要写「失败」——那句话会让人以为鸭子下线了。
-    State.ble.message = '已发出，连接被切断';
-    renderProvision();
-    infoSheet('切换中', target.ssid,
-      '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-clock"/></svg><div>' +
-      '没等到回音（' + escapeHtml(rpcErrorText(out.error)) + '）。鸭子一旦离开当前网络，这条连接就断了，' +
-      '所以这是正常的。等十几秒，回「发现」页重新找它——找不到就走「蓝牙配网」。</div></div>',
+    const psk = randomPsk();
+    State.ble.message = 'net.mode ap …';
+    State.ble.error = '';
+    if (State.view === 'provision') renderProvision();
+    const out = await ble.call('net.mode', { mode: 'ap', psk }, 30000);
+    if (!out.ok) {
+      State.ble.message = '';
+      if (State.view === 'provision') renderProvision();
+      toast('开热点失败：' + rpcErrorText(out.error));
+      return;
+    }
+    const r = out.result || {};
+    const ssid = r.ssid || 'Microduck-AP';
+    const ip = r.ip4 || '10.42.0.1';
+    infoSheet('鸭子已在开热点', ssid + ' · ' + ip,
+      '<div class="aboutrows">' +
+        '<div class="arow"><span class="alabel">网络</span><span class="avalue mono">' + escapeHtml(ssid) + '</span></div>' +
+        '<div class="arow"><span class="alabel">密码</span><span class="avalue mono">' + escapeHtml(psk) + '</span>' +
+        '<button class="copybtn" data-copy="' + escapeHtml(psk) + '">复制</button></div>' +
+      '</div>' +
+      '<div class="wifinote" style="margin-top:12px"><svg class="ic"><use href="#i-wifi"/></svg><span>' +
+      '接下来：① 打开手机「设置 → WLAN」连上面这个网络；② 提示「无法上网」时选<b>保持连接</b>；' +
+      '③ 回到 App →「发现」页 → 手动 IP 填 <b>' + ip + '</b>。' +
+      '</span></div>' +
+      '<div class="wifinote" style="margin-top:8px"><svg class="ic"><use href="#i-alert"/></svg><span>' +
+      '移动数据建议关掉：手机只把蜂窝地址报给 WebRTC，视频通道会建不起来。' +
+      '</span></div>' +
+      '<div class="wifinote" style="margin-top:8px"><svg class="ic"><use href="#i-clock"/></svg><span>' +
+      '鸭子重启就会停止开热点，回到它自己的 Wi-Fi —— 不会把自己关在没有网络的地方。' +
+      '</span></div>',
+      [{ label: '关闭', kind: 'ghost' }]);
+    $$('#infoBody .copybtn').forEach((el) => {
+      el.onclick = async () => {
+        const ok = await copyText(el.getAttribute('data-copy') || '');
+        el.textContent = ok ? '已复制' : '复制失败';
+        setTimeout(() => { el.textContent = '复制'; }, 1500);
+      };
+    });
+  }
+
+  /**
+   * 只为了「改网络」而建的一条 BLE 会话：扫描 → 连接 → hello → 认证。
+   *
+   * 和配网页走的是同一串调用，区别只是没有界面 —— 设置页那一行不能要求人先走一遍配网页，
+   * 因为「关热点」正是从配网页开出来之后才需要的动作。
+   */
+  async function bleForNet() {
+    if (ble.connected && State.ble.authed) return { ok: true };
+    if (!ble.available()) return { ok: false, error: '这个包里没有蓝牙桥' };
+    try {
+      if (!State.ble.devices || !State.ble.devices.length) {
+        State.ble.devices = duckOnly(await ble.scan(6000));
+      }
+      const hits = State.ble.devices || [];
+      const own = robotName();
+      const hit = hits.find((h) => (h.name || '').indexOf(own) >= 0) || (hits.length === 1 ? hits[0] : null);
+      if (!hit) {
+        return { ok: false, error: hits.length ? '扫到 ' + hits.length + ' 台，先去「蓝牙配网」里选一台' : '没扫到鸭子的蓝牙广播' };
+      }
+      await ble.connect(hit.id, hit.name);
+      State.ble.device = hit;
+      startBleKeepalive();
+      const hello = await ble.call('hello', { api_version: API_VERSION }, 8000);
+      if (!hello.ok) return { ok: false, error: 'hello 失败：' + rpcErrorText(hello.error) };
+      State.ble.hello = hello.result;
+      const pin = Store.read('pin', '000000');
+      const auth = await ble.call('system.authenticate', { pin: pin }, 10000);
+      if (!auth.ok) return { ok: false, error: '认证失败：' + rpcErrorText(auth.error) };
+      State.ble.authed = true;
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: errorText(e) };
+    }
+  }
+
+  /** 直连中：在蓝牙上把热点关掉，鸭子回到自己保存的那个 Wi-Fi。 */
+  async function lowerAccessPoint() {
+    toast('连蓝牙 …');
+    const session = await bleForNet();
+    if (!session.ok) {
+      infoSheet('没能切回去', '蓝牙这一步没走通',
+        '<div class="banner bad" style="margin-top:0"><svg class="ic"><use href="#i-alert"/></svg><div>' +
+        escapeHtml(session.error) +
+        '。热点还在开着，手机这条连接没受影响。靠近鸭子再试，或者到「蓝牙配网」里手动连一次。</div></div>',
+        [{ label: '去蓝牙配网', kind: 'primary', run: () => openProvision(null, 'ble') },
+         { label: '关闭', kind: 'ghost' }]);
+      return;
+    }
+    const out = await ble.call('net.mode', { mode: 'station' }, 30000);
+    if (!out.ok) {
+      toast('切回失败：' + rpcErrorText(out.error));
+      return;
+    }
+    infoSheet('已切回', '鸭子不再开热点',
+      '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-check"/></svg><div>' +
+      '它回到自己保存的那个 Wi-Fi 了。这条连接会断，回「发现」页重新找它。</div></div>',
       [{ label: '去发现页', kind: 'primary', run: () => show('discover') }]);
+  }
+
+  /** 设置页那一行：直连中用蓝牙关热点，否则把人送到有 BLE 会话的配网页。 */
+  function runDirectGateway() {
+    if (State.robot && State.robot.host === '10.42.0.1') {
+      infoSheet('关掉热点', '鸭子回到它自己保存的那个 Wi-Fi',
+        '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-bt"/></svg><div>' +
+        '这一步要<b>靠近鸭子、用蓝牙</b>发指令 —— 换网络的指令不走这条视频连接。' +
+        '热点一关，手机和它的这条连接立刻断，回「发现」页重新找它。</div></div>',
+        [{ label: '用蓝牙关掉', kind: 'primary', run: () => { closeSheet('infoSheet'); lowerAccessPoint(); } },
+         { label: '取消' }]);
+      return;
+    }
+    toast('开热点要在蓝牙配网页里做（那里才有 BLE 会话）');
+    openProvision(null, 'ble');
   }
 
   /* ── 事件绑定 ─────────────────────────────────────────── */
@@ -1671,6 +1839,7 @@
     });
 
     $('#rowWifi').onclick = () => openProvision(null, 'lan');
+    $('#rowDirect').onclick = () => runDirectGateway();
     $('#rowBt').onclick = () => openProvision(null, 'ble');
     $('#rowSingle').onclick = () => {
       State.settings.single = !State.settings.single;
