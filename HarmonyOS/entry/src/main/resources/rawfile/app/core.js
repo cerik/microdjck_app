@@ -155,13 +155,23 @@ class Rpc {
     this.nextId = 1;
     this.inflight = new Map();
     this.recent = [];
+    /** 服务器推送（没有 `id` 的 JSON-RPC 通知）的接收者：`robot.state` 订阅流走这里。 */
+    this.onNotify = null;
     this.dc.onmessage = (ev) => this.onMessage(ev);
   }
 
   onMessage(ev) {
     let msg;
     try { msg = JSON.parse(ev.data); } catch (e) { return; }
-    if (msg.id === undefined || msg.id === null) return;
+    // 没有 `id` 的不是回包，是推送：`robot.subscribe` 之后机器人每帧发的 `robot.state` 就是它。
+    // 以前这里直接丢掉，界面只能拿 2 秒一次的 `robot.policies` 快照猜状态 —— 而「策略现在有
+    // 没有在驱动」只在流里（`policy` 字段），快照里的 `enabled` 是配置 `[policy] enabled`。
+    if (msg.id === undefined || msg.id === null) {
+      if (this.onNotify) {
+        try { this.onNotify(msg); } catch (e) { /* 一个处理器出错不该拖垮整条通道 */ }
+      }
+      return;
+    }
     const waiter = this.inflight.get(msg.id);
     if (!waiter) return;
     this.inflight.delete(msg.id);

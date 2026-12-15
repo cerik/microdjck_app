@@ -147,8 +147,9 @@
         <span class="mono" id="driveAddr">—</span>
       </div>
       <div class="dactions">
-        <button class="dact" id="btnHome"><svg class="ic"><use href="#i-power"/></svg>站立</button>
-        <button class="dact" id="btnEnable"><svg class="ic"><use href="#i-play"/></svg>驱动</button>
+        <!-- 主按钮：站立 → 站立中… → 已站立 · 驱动 → 驱动中 · 暂停，一颗按钮走完手柄 Start 的两半。
+             状态来自 robot.policies.homed 与 robot.state 流的 policy，见 renderDriveActions。 -->
+        <button class="dact" id="btnStart"><svg class="ic"><use href="#i-power"/></svg>站立</button>
         <button class="dact" id="btnSkills"><svg class="ic"><use href="#i-spark"/></svg>技能</button>
         <button class="dact danger" id="btnRelax"><svg class="ic"><use href="#i-limp"/></svg>放松</button>
       </div>
@@ -278,8 +279,8 @@
       <div class="setlist">
         <button class="setrow" id="rowWifi">
           <span class="setico"><svg class="ic"><use href="#i-wifi"/></svg></span>
-          <div class="setmeta"><b>更换 Wi-Fi</b><small id="rowWifiSub">走当前网络，不需要蓝牙</small></div>
-          <span class="setright" id="rowWifiBadge">直接更换</span>
+          <div class="setmeta"><b>配置 Wi-Fi</b><small id="rowWifiSub">—</small></div>
+          <span class="setright" id="rowWifiBadge">—</span>
           <svg class="ic" style="width:14px;height:14px;color:#596571"><use href="#i-chev"/></svg>
         </button>
         <button class="setrow" id="rowDirect">

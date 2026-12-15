@@ -195,22 +195,56 @@ sudo bluetoothctl remove <手机地址>        # 手机侧那份留着无害，�
 判据与代码在 [`microduck/docs/design/app-path-design.md` §8.8](../../../microduck/docs/design/app-path-design.md)。
 **不要**用「手机里删掉配对」当常规排查手段：清完反而会在板上留下孤儿 bond，正好制造这个症状。
 
-## 4. 驾驶：`homed` / `enabled` 与 `robot.move` 的语义
+## 4. 驾驶：`homed` / 使能 与 `robot.move` 的语义
 
-`robot.move` 是**无条件接受**的 intent —— `enabled=false` 时它照样回 `accepted: true`，
-机器人却一步不走。所以「能推摇杆」和「会动」是两件事，界面必须把状态说出来。
+`robot.move` 是**无条件接受**的 intent —— 没使能时它照样回 `accepted: true`，机器人却一步不走。
+所以「能推摇杆」和「会动」是两件事，界面必须把状态说出来。
 
-`robot.policies` 是唯一同时给出 `homed` 与 `enabled` 的调用，驾驶页按它三态渲染：
+**两个字段最容易被读错（2026-12-15 实测纠正）：**
 
-| `homed` / `enabled` | 按钮 | 摇杆 | 横幅 |
-|---|---|---|---|
-| 未站稳 | 站立（`robot.init`） | 锁住 | `还没站稳：robot.move 会被拒绝（not home yet）` |
-| 站稳、未驱动 | 驱动 ▶（`robot.enable`） | 锁住 | `策略未启动：robot.move 会被接受却不会动` |
-| 站稳、驱动中 | 暂停 ⏸（绿色） | 可用 | — |
+- `robot.policies.enabled` **不是使能**。它是配置项 `[policy] enabled`（策略到底有没有加载），
+  robotd 开机读一次、整个进程生命周期都是同一个值（本机一直是 `true`），`robot.enable` 从来不碰它。
+  以前驾驶页拿它当「驱动中」，于是机器人一站稳，主按钮就成了绿色的「暂停」、按了也不变 ——
+  看不出到底 init 了没有、enable 了没有。
+- `robot.policies.homed` 是真的：`bringup == Ready`（力矩开着、关节到了 home / seat 位），
+  `robot.init` 的 2 s 斜坡（`HOME_RAMP`）走完才变 true。
+- **使能（`robot.enable` 的开关）只在 `robot.state` 流里看得出**：`robot.subscribe {hz: 4}` 之后每帧的
+  `policy` 是这一帧谁在驱动 —— `walk` / `stand` / `ground_pick` … 是驱动；`held`（没使能）、`homing`、
+  `rest`、`limp_fall` / `limp_pose` 不是。`robot.state` 是**没有 `id` 的通知**，`core.js` 的
+  `Rpc.onMessage` 以前直接丢掉；现在多一个 `Rpc.onNotify`，`app.js` 的 `startRobotStream()` 在握手时
+  订阅，`onRobotState()` 每来一帧重画驾驶页。`robot.enable` 回执的 `reason`
+  （`enabled — driving` / `disabled — returning to the home pose`）作为立刻生效的 `enabledHint`
+  （1.2 s 窗口），下一帧流到达后以流为准；`robot.relax` 同时把它清成关。
 
-`robot.enable` 用 `toggle: true` 让机器人自己拥有开关状态（客户端记账会在 `robot.relax`、
-关机、任一端重启后漂移）。**但它必须同时带 `on`**：`EnableParams` 没有 `serde(default)`
-且是 `deny_unknown_fields`，只发 `toggle` 会回 `missing field 'on'`。
+驾驶页顶栏保持**三颗按钮**：主按钮（`#btnStart`，手柄 Start 的两半都在它身上）+ 技能 + 放松。
+主按钮是一颗状态机，当前状态与下一步动作都写在字上：
+
+| 状态（`driveState()`） | 来源 | 主按钮 | 摇杆 | 横幅 |
+|---|---|---|---|---|
+| `unhomed` 未站稳 | `homed == false` | 电源「站立」；按 → 确认 → `robot.init` | 锁住 | `还没站稳：robot.move 会被拒绝（not home yet）· 先按「站立」` |
+| `homing` 回位中（约 2 s） | 流的 `policy == "homing"` | 琥珀底「站立中…」，不可按 | 锁住 | `正在站立回位 · robot.init 已下发…` |
+| `idle` 站稳、未使能 | `homed == true` 且 `policy == "held"` | 播放「已站立 · 驱动」（坐姿时「已在坐姿 · 驱动」，`robot.policies.sitting`）；按 → `robot.enable` 开 | 锁住 | `已站稳，但策略没在驱动 … 按「驱动」` |
+| `driving` 驱动中 | 流的 `policy` 是 `walk` / `stand` / 技能… | 暂停、绿色底「驱动中 · 暂停」；按 → `robot.enable` 关 | 可用 | — |
+
+细节：
+
+- `homing` 的缝：斜坡走完 robotd 立刻把 `homed` 置真，但 `robot.policies` 是 0.4 s 一次的快轮询
+  （`standUp()` 只在回位期间这么快），这半秒里按「刚从流里看到过 `homing`」（`homingSeenAt` 1.5 s 内）
+  继续算 `homing`，按钮不会闪回「站立」。
+- `robot.enable` 用 `toggle: true` 让机器人自己拥有开关状态（客户端记账会在 `robot.relax`、关机、
+  任一端重启后漂移）。**但它必须同时带 `on`**：`EnableParams` 没有 `serde(default)` 且是
+  `deny_unknown_fields`，只发 `toggle` 会回 `missing field 'on'`；`on` 填取反后的期望值。
+- 被拿起来（`safety.picked_up`）时流里 `policy` 也是 `held`，但使能仍开着 —— 这一种 `held` 不算关
+  （`policyDriving()` 里单独判）。
+- 顶栏为什么不放四颗按钮（站立、驱动各一颗）：三颗是原布局，主按钮的四态已经能把 init / enable
+  说清；四颗会把中间那组挤到 285 px，小屏横屏会和右侧 `channel ok` 相碰。
+
+真机实测（2026-12-15，duck `192.168.3.182`，固件 0.24.1 rev c20ac76 / API 74）：初始 `homed=false`、
+`policy=held` → 主按钮「站立」；按主按钮 → 确认弹层「站立 · robot.init」→「确认站立」→
+「站立中…」+ 横幅「正在站立回位」→ 约 2 s 后「已站立 · 驱动」（该次被判为坐姿 `sitting=true`，
+提示「robot.init 完成 · 机器人在坐姿，按「驱动」继续」）→ 按主按钮：`robot.enable` 开、`policy=walk`，
+「驱动中 · 暂停」绿色底、摇杆解锁、横幅消失 → 再按：`policy=held`，「已站立 · 驱动」、摇杆锁回 →
+`放松`：`robot.relax`，回到「站立」。
 
 ### 4.1 摇杆方向与 `MoveParams` 的符号
 
@@ -280,15 +314,20 @@ sudo robotctl robot do hold_stand        # 需要 enabled 且 homed，否则回�
 名字取得诚实一点（`hold_stand`），它照样走完「列表 → 确认 → `robot.do` → 执行态 → 自动解锁」。
 换真技能时把这条删掉即可。
 
-### 4.3 换 Wi-Fi 有两个入口，但**写操作只有一条通道**
+### 4.3 配置 Wi-Fi 有两个入口，但**写操作只有一条通道**
 
-以前「设置 → 更换 Wi-Fi」和「设置 → 蓝牙配网」都调 `openProvision(null)`：两个入口一个去处。
+设置页那一行不叫「更换 Wi-Fi」而叫「**配置 Wi-Fi**」（2026-12-15 改名）：鸭子还没有 Wi-Fi
+（新机、第一次配网、被搬走）或正在用自己的热点时，没有东西可「换」；这一行做的是「配置鸭子要加入
+哪个 Wi-Fi」，在线时直接用当前连接改，离线时只能走蓝牙。页面标题（`#provTitle`）同样写「配置 Wi-Fi」；
+在线时徽标是「直接配置」，离线时「需要蓝牙」、副标题「鸭子不在线 —— 配置 Wi-Fi 只能走蓝牙」。
+
+以前「设置 → 配置 Wi-Fi」和「设置 → 蓝牙配网」都调 `openProvision(null)`：两个入口一个去处。
 现在按「鸭子还能不能被当前网络够到」分开：
 
 | 入口 | 什么时候是对的 | 扫描 | 下发连接 |
 |---|---|---|---|
-| 更换 Wi-Fi | 鸭子在线 | 现在这条连接（`net.scan` 是只读的，实测一次 20 个网络） | 就近建一条 BLE 会话 |
-| 蓝牙配网 | 鸭子没网（新环境、第一次、被搬走） | BLE 会话 | 同一条 BLE 会话 |
+| 配置 Wi-Fi（`#rowWifi`） | 鸭子在线 | 现在这条连接（`net.scan` 是只读的，实测一次 20 个网络） | 就近建一条 BLE 会话 |
+| 蓝牙配网（`#rowBt`） | 鸭子没网（新环境、第一次、被搬走） | BLE 会话 | 同一条 BLE 会话 |
 
 **写操作（`net.connect` / `net.forget` / `net.mode`）在 WebRTC 通道上是拒绝的**，机器人回得很直白：
 
@@ -296,7 +335,7 @@ sudo robotctl robot do hold_stand        # 需要 enabled 且 homed，否则回�
 net.forget is not available over WebRTC
 ```
 
-这是 `mediad/src/route.rs` 里的策略：配网归蓝牙。所以「更换 Wi-Fi」这一页的分工是：列表和扫描走当前
+这是 `mediad/src/route.rs` 里的策略：配网归蓝牙。所以「配置 Wi-Fi」这一页的分工是：列表和扫描走当前
 网络（快、不用先配对），点「连接这个网络」时用 `bleForNet()` 临时连上蓝牙再下发。蓝牙不在（没开、
 太远、权限被拒）就把原因摆出来，并提示去「蓝牙配网」手动连一次——那一页有 PIN 输入框，`bleForNet()`
 用的是上次保存的 PIN。
@@ -306,7 +345,7 @@ reason 7`，鸭子留在原网络。也就是说这条路上**回音是拿得到
 （旧的 `joinOverLan` 那么猜，已删除）。
 
 界面上的配套改动：局域网模式下藏起「蓝牙 / 认证 / 选网 / 连接」四条步骤条并换标题
-（`#provTitle` 写「更换 Wi-Fi」）；`#provBack` 记住从哪进来就回哪（以前一律回「发现」）；
+（`#provTitle` 写「配置 Wi-Fi」）；`#provBack` 记住从哪进来就回哪（以前一律回「发现」）；
 设置页两行的副标题分别报「当前网络」和「BLE 状态」。
 
 ### 4.4 WiFi 密码要能看得见
@@ -404,6 +443,9 @@ python tools\make-icons.py                      # 重新生成图标
   「信令 8443 ok」也标成失败。现在按 `State.linkSteps` 的真实进度渲染，全通之后才断的另起
   一行「链路在建立之后断开」。
 - 「已站稳但策略没驱动」曾经没有任何提示，用户只会看到「推了没反应」。见 §4。
+- 主按钮看不出 init 了没有 / enable 了没有：`robot.policies.enabled`（配置 `[policy] enabled`，
+  恒为 true）被当成使能，站稳后按钮直接是绿色的「暂停」且按了不变。现在主按钮四态 + `robot.state` 流，见 §4。
+- 设置里那行「更换 Wi-Fi」在鸭子还没有 Wi-Fi 或正开着自己的热点时名不副实，改为「配置 Wi-Fi」，见 §4.3。
 - 左摇杆左右相反：`vy` 少了一个负号，proto 里 `vy` 的正方向是「左」。见 §4.1。
 - 右盘的「左转 / 右转」曾经标在上下两端，与水平手势对不上，现在在左右两侧。
 - 点「技能」会转竖屏并离开驾驶页。现在是页内开合，见 §4.2。

@@ -17,6 +17,8 @@
   const MAX_W = 1.2; // rad/s
   const INTENT_MS = 100;
 
+  const waitMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
   // 「关于」里的联系方式。邮箱和微信号带复制按钮 —— 它们是拿去用的，不是拿来读的。
   const AUTHOR = {
     name: '崔工（五音智能）',
@@ -32,6 +34,18 @@
     hello: null,
     info: null,
     mode: null,
+    // 机器人推送的最后一帧 `robot.state`（`robot.subscribe`，4 Hz）。驾驶页的「驱动中 / 已停」
+    // 只能从这里看出来 —— `robot.policies.enabled` 是配置 `[policy] enabled`，不是使能开关。
+    robotState: null,
+    robotStateAt: 0,
+    // 使能开关（`robot.enable`）最近一次确定的答案：true / false / null（还不知道）。
+    // 来源：`robot.enable` 回执里的 reason、`robot.relax`、以及 `robot.state` 的 `policy` 字段。
+    enabledHint: null,
+    enabledHintAt: 0,
+    // 最近一次从流里看到 `policy = "homing"` 的时刻：斜坡走完到下一次 robot.policies 轮询回来之间
+    // 还有 ≤0.4 s，靠它把这段缝住，按钮不会从「站立中…」闪回一下「站立」。
+    homingSeenAt: 0,
+    stream: null,
     health: null,
     healthAt: 0,
     net: null,
@@ -324,6 +338,13 @@
     if (link) { link.close(); link = null; }
     stopPolling();
     State.conn = 'signaling';
+    State.policies = null;
+    State.robotState = null;
+    State.robotStateAt = 0;
+    State.enabledHint = null;
+    State.enabledHintAt = 0;
+    State.homingSeenAt = 0;
+    State.stream = null;
     State.trail = [];
     note('target ' + host + ':8443');
     showFailSteps([{ state: 'done', label: '扫描并选中机器人', note: host },
@@ -410,6 +431,7 @@
 
     closeSheet('failSheet');
     updateChannelPill();
+    await startRobotStream();
     await pollOnce();
     startPolling();
     renderDiscover();
@@ -486,6 +508,51 @@
     statsTimer = null;
   }
 
+  /* ── `robot.state` 流：谁在驱动、使能开没开 ─────────────────────────────────────
+   *
+   * `robot.policies` 的两半常被读错：
+   *   - `enabled` 是**配置** `[policy] enabled`（策略有没有加载），开机后一直是 true，
+   *     `robot.enable` 从来不碰它 —— 以前驾驶页拿它当「驱动中」，按钮于是一直显示「暂停」，
+   *     按下去也没变化；
+   *   - `homed` 才是真的「站稳了没有」（`robot.init` 的斜坡走完才变 true）。
+   *
+   * 「策略在不在驱动」只在 `robot.state` 流里：`policy` 是这一帧谁在驱动 —— `walk` / `stand` /
+   * `ground_pick` … 是驱动；`held`（没使能）、`homing`（robot.init 回位中）、`rest`、
+   * `limp_fall` / `limp_pose` 不是。所以连接后 `robot.subscribe` 订一份 4 Hz 的流，
+   * 每来一帧就重画按钮和摇杆锁（`core.js` 的 `Rpc.onNotify` 把没有 id 的通知送进来）。
+   */
+  const POLICY_NOT_DRIVING = { held: 1, homing: 1, rest: 1, limp_fall: 1, limp_pose: 1 };
+
+  function onRpcNotify(msg) {
+    if (msg && msg.method === 'robot.state') onRobotState(msg.params);
+  }
+
+  function onRobotState(st) {
+    if (!st) return;
+    State.robotState = st;
+    State.robotStateAt = Date.now();
+    if (st.policy === 'homing') State.homingSeenAt = Date.now();
+    // 回执窗口之外让流来记账：订阅若中途断掉，`enabledHint` 还留着最近的答案。
+    if (Date.now() - State.enabledHintAt > 1200 && typeof st.policy === 'string' && st.policy) {
+      if (!POLICY_NOT_DRIVING[st.policy]) State.enabledHint = true;
+      else if (st.policy === 'held' && !(st.safety && st.safety.picked_up)) State.enabledHint = false;
+    }
+    if (State.view === 'drive') applyDriveLayout();
+  }
+
+  async function startRobotStream() {
+    if (!link) return;
+    if (link.rpc) link.rpc.onNotify = onRpcNotify;
+    const out = await link.call('robot.subscribe', { hz: 4 }, 5000);
+    if (out.ok) {
+      State.stream = out.result || null;
+      note('robot.subscribe ok · ' + ((out.result && out.result.walk) || 'state'));
+    } else {
+      State.stream = null;
+      note('robot.subscribe 失败：' + rpcErrorText(out.error));
+    }
+  }
+
   async function pollOnce() {
     if (!link || State.conn !== 'connected') return;
     const health = await link.call('robot.health', {}, 5000);
@@ -496,8 +563,7 @@
     } else if (!health.ok) {
       State.lastError = 'robot.health: ' + rpcErrorText(health.error);
     }
-    // `robot.policies` 是唯一同时说清楚「站没站」和「什么模式」的调用（12 ms），
-    // 用它决定摇杆能不能推，比等 `robot.move` 被拒后再解释要好。
+    // `robot.policies`：`homed`（站稳没有）与 `mode`；注意它的 `enabled` 是配置，不是使能。
     const policies = await link.call('robot.policies', {}, 5000);
     if (policies.ok && policies.result) State.policies = policies.result;
     const mode = await link.call('robot.mode', {}, 5000);
@@ -646,47 +712,108 @@
     if (State.skillRun) return '正在执行技能 · 摇杆暂时锁住';
     const state = driveState();
     if (state === 'unhomed') return '还没站稳：robot.move 会被拒绝（not home yet）';
+    if (state === 'homing') return '正在站立回位 · 摇杆暂时锁住';
     if (state === 'idle') return '策略未启动：robot.move 会被接受却不会动 · 按「驱动」';
     if (State.modeError) return State.modeError;
     return null;
   }
 
   /**
-   * 机器人自己说的三态。`robot.policies` 是唯一同时给出 `homed` 和 `enabled` 的调用，
-   * 而 `robot.move` 是**无条件接受**的 intent —— 所以「能推」和「会动」是两件事：
-   * 站稳了但策略没在驱动时，`robot.move` 照样回 accepted:true，机器人却纹丝不动。
-   * 这就是必须把 `enabled` 摆到界面上的原因，不能让人推了半天以为坏了。
+   * 策略是不是正在驱动（也就是「使能」开着）。
+   *
+   * `robot.move` 是**无条件接受**的 intent —— 「能推」和「会动」是两件事：站稳了但没使能时
+   * `robot.move` 照样回 accepted:true，机器人却纹丝不动。所以按钮必须说真话。
+   * 真假来自三处，按优先级：
+   *   1. `robot.state` 流这一帧在驱动（`policy` 不是 held/homing/rest/limp_*）→ 一定开着；
+   *   2. `robot.enable` 的回执（reason: `enabled — driving` / `disabled — returning to the home
+   *      pose`）刚改了开关，1.2 s 内先按它显示，免得上一帧（还没刷新）把按钮翻回去；
+   *   3. 流是新的：`held` 就是没开（被拿起来时 `held` 但使能仍开着 —— `safety.picked_up`）；
+   *   4. 流没有或断了：只认回执最近告诉过我们的（`enabledHint`，没说过就是没开）。
+   */
+  function policyDriving() {
+    const rs = State.robotState;
+    const fresh = !!(rs && typeof rs.policy === 'string' && rs.policy && (Date.now() - State.robotStateAt) <= 4000);
+    if (fresh && !POLICY_NOT_DRIVING[rs.policy]) return true;
+    if (State.enabledHint !== null && State.enabledHintAt > 0 && (Date.now() - State.enabledHintAt) <= 1200) {
+      return State.enabledHint;
+    }
+    if (fresh) {
+      if (rs.policy === 'held' && rs.safety && rs.safety.picked_up && State.enabledHint === true) return true;
+      return false;
+    }
+    return State.enabledHint === true;
+  }
+
+  /**
+   * 驾驶页的机器人状态，全部来自机器人自己的回答：
+   *   'unknown'  未连接 / 没读到 robot.policies
+   *   'unhomed'  没站稳（还没 init，或 relax 过）
+   *   'homing'   `robot.init` / `robot.enable` 正在把关节送回站立姿态（流的 policy = homing）
+   *   'idle'     站稳了，但策略没在驱动（使能关着）
+   *   'driving'  站稳且策略在驱动 —— 只有这一态摇杆才可用
    */
   function driveState() {
     const pol = State.policies;
     if (!pol || State.conn !== 'connected') return 'unknown';
+    const rs = State.robotState;
+    const fresh = !!(rs && (Date.now() - State.robotStateAt) <= 4000);
+    if (fresh && rs.policy === 'homing') return 'homing';
+    // 斜坡走完 robotd 立刻把 homed 置真，可我们的 robot.policies 是轮询来的（≤0.4 s 之后才到）：
+    // 刚从流里看到过 homing、homed 却还是旧值的这一小段，继续算「回位中」，按钮别闪回「站立」。
+    if (!pol.homed && (Date.now() - State.homingSeenAt) <= 1500) return 'homing';
     if (!pol.homed) return 'unhomed';
-    return pol.enabled ? 'driving' : 'idle';
+    return policyDriving() ? 'driving' : 'idle';
   }
+
+  // 上一次画出来的按钮状态：流 4 Hz 地来，状态没变就不动 DOM。
+  let driveActionsKey = '';
 
   function renderDriveActions() {
     const state = driveState();
-    const home = $('#btnHome');
-    const enable = $('#btnEnable');
+    const start = $('#btnStart');
     const relax = $('#btnRelax');
-    if (!home || !enable || !relax) return;
+    if (!start || !relax) return;
 
     const connected = State.conn === 'connected';
-    // 站立只在没站稳时出现；站稳之后这个位置换成「驱动」（手柄 Start 的两半）
-    home.hidden = state === 'driving' || state === 'idle';
-    home.disabled = !connected;
+    // 坐姿是 robot.policies.sitting：init 时若机器人被判定为「坐着」，它会保持坐姿而不是硬拉直。
+    const sitting = !!(State.policies && State.policies.sitting);
+    const key = (connected ? 'c' : '-') + '|' + state + (state === 'idle' && sitting ? '|sit' : '');
+    if (key === driveActionsKey) return;
+    driveActionsKey = key;
 
-    enable.hidden = state === 'unhomed';
-    enable.disabled = !connected || state === 'unknown';
-    enable.classList.toggle('on', state === 'driving');
-    // 两个字的标签：只有状态真正不同才换字，其余靠图标（▶ / ⏸）和绿色底表达
-    enable.innerHTML = state === 'driving'
-      ? '<svg class="ic"><use href="#i-pause"/></svg>暂停'
-      : '<svg class="ic"><use href="#i-play"/></svg>驱动';
-    enable.setAttribute('aria-label', state === 'driving' ? '暂停驱动（robot.enable 关闭）' : '开始驱动（robot.enable 开启）');
+    // 顶栏保持三颗按钮：一颗「主按钮」（手柄 Start 的两半都在它身上）+ 技能 + 放松。
+    // 主按钮本身就是状态机，状态与动作都写在字上，颜色只分「没在驱动 / 在驱动」：
+    //   未站稳       电源  「站立」              按 → robot.init（先确认）
+    //   回位中（2 s） 电源  「站立中…」           琥珀底，不可按
+    //   站稳、未使能  播放  「已站立 · 驱动」      按 → robot.enable 开（坐姿时写「已在坐姿 · 驱动」）
+    //   策略在驱动中  暂停  「驱动中 · 暂停」      绿色底，按 → robot.enable 关
+    // 以前站稳后「站立」直接消失、主按钮换成「驱动」，而「驱动」又错拿配置 `[policy] enabled`
+    // 当使能（一直是 true）→ 一出现就是绿色的「暂停」，按了也不变，看不出 init / enable 到哪一步。
+    let icon = 'i-power';
+    let label = '站立';
+    if (state === 'driving') { icon = 'i-pause'; label = '驱动中 · 暂停'; }
+    else if (state === 'idle') { icon = 'i-play'; label = sitting ? '已在坐姿 · 驱动' : '已站立 · 驱动'; }
+    else if (state === 'homing') { icon = 'i-power'; label = '站立中…'; }
+
+    start.hidden = false;
+    start.disabled = !connected || state === 'homing' || state === 'unknown';
+    start.classList.toggle('on', state === 'driving');
+    start.classList.toggle('busy', state === 'homing');
+    start.innerHTML = '<svg class="ic"><use href="#' + icon + '"/></svg>' + label;
+    start.title = state === 'driving' ? '暂停驱动（robot.enable 关闭）'
+      : (state === 'idle' ? '开始驱动（robot.enable 开启）'
+        : (state === 'homing' ? '正在回位 · robot.init' : '站立 · robot.init'));
 
     relax.disabled = !connected;
     relax.title = '放松关节 · robot.relax（机器人会软倒）';
+  }
+
+  /** 主按钮在「未站稳」时按下：先确认，再 `robot.init`。 */
+  function askStandUp() {
+    infoSheet('站立 · robot.init', '机器人会通电并回到站立姿态',
+      '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-alert"/></svg><div>' +
+      '确认支撑面平稳、周围没有人和线。<b>没站稳时不能驾驶</b>。</div></div>',
+      [{ label: '确认站立', kind: 'primary', run: () => standUp() }, { label: '取消' }]);
   }
 
   function startIntentLoop() {
@@ -725,12 +852,17 @@
 
   function showDriveBanner(title, detail) {
     const el = $('#driveBanner');
+    const html = '<b>' + escapeHtml(title) + '</b>' + (detail ? '<br>' + escapeHtml(detail) : '');
+    // 一帧 `robot.state` 4 次地来，文案没变就别重画（重画会换掉文本节点，翻译层也得跟着重走）
+    if (el.classList.contains('on') && el.__html === html) return;
+    el.__html = html;
     el.classList.add('on');
-    $('#driveBannerText').innerHTML = '<b>' + escapeHtml(title) + '</b>' + (detail ? '<br>' + escapeHtml(detail) : '');
+    $('#driveBannerText').innerHTML = html;
   }
 
   function hideDriveBanner() {
     $('#driveBanner').classList.remove('on');
+    $('#driveBanner').__html = '';
     window.__blockedShown = false;
   }
 
@@ -743,11 +875,25 @@
       toast('robot.init 失败：' + rpcErrorText(out.error));
       return;
     }
-    toast(out.result && out.result.accepted === false
-      ? 'robot.init 被拒绝：' + (out.result.reason || '未给原因')
-      : '已站立 · 接着按「驱动」');
+    if (out.result && out.result.accepted === false) {
+      toast('robot.init 被拒绝：' + (out.result.reason || '未给原因'));
+      return;
+    }
+    // 回位是 2 秒的斜坡（HOME_RAMP）：期间 `robot.state` 的 policy = "homing"、`homed` 还是
+    // false，主按钮显示「站立中…」。这里每 ~0.37 s 问一次 robot.policies，站稳的那一刻主按钮就
+    // 从「站立中…」变「已站立 · 驱动」（坐姿则是「已在坐姿 · 驱动」），不用等 2 秒一次的轮询节拍。
+    toast('robot.init 已接受 · 正在回位（约 2 秒）…');
+    const deadline = Date.now() + 15000;
+    await waitMs(370);
     await pollOnce();
+    while (State.conn === 'connected' && !(State.policies && State.policies.homed) && Date.now() < deadline) {
+      await waitMs(370);
+      await pollOnce();
+    }
     renderDriveActions();
+    toast(State.policies && State.policies.homed
+      ? (State.policies.sitting ? 'robot.init 完成 · 机器人在坐姿，按「驱动」继续' : '已站立 · 接着按「驱动」')
+      : 'robot.init 已接受，但机器人还没报告站稳');
   }
 
   /**
@@ -755,15 +901,17 @@
    *
    * 用 toggle 而不是自己算 `on: !enabled`：机器人拥有这个状态，客户端自己记一份会在
    * `robot.relax`、关机流程、任一端重启之后漂移，于是这一按就变成「按了没反应的那一次」。
+   * 回执的 `reason` 会直说结果（`enabled — driving` / `disabled — returning to the home pose`），
+   * 按下之后先把按钮翻到那一面，再用下一帧 `robot.state` 确认。
    */
   async function toggleEnable() {
     if (!link || State.conn !== 'connected') { toast('未连接'); return; }
-    if (driveState() === 'unhomed') { toast('先按「站立」'); return; }
+    if (driveState() === 'unhomed' || driveState() === 'homing') { toast('先按「站立」'); return; }
     stopNow('切换驱动前先清零');
     // `on` 是必填字段（`EnableParams` 没有 `#[serde(default)]`，且 `deny_unknown_fields`）：
     // 只发 `{toggle:true}` 会被判 `missing field on`。开着 toggle 时 `on` 被忽略，
     // 但必须带上，所以这里填「取反后的期望值」，读起来也是对的。
-    const wantOn = !(State.policies && State.policies.enabled);
+    const wantOn = !policyDriving();
     const out = await link.call('robot.enable', { on: wantOn, toggle: true }, 15000);
     if (!out.ok) {
       toast('robot.enable 失败：' + rpcErrorText(out.error));
@@ -779,10 +927,19 @@
       await pollOnce();
       return;
     }
-    await pollOnce();
-    const now = driveState();
-    toast(now === 'driving' ? '策略已启动 · 摇杆可以推了（机器人会动）' : '策略已停止 · 机器人回到站立姿态');
+    const reason = String(result.reason || '');
+    const turnedOn = /^enabled\b/.test(reason) ? true : (/^disabled\b/.test(reason) ? false : wantOn);
+    State.enabledHint = turnedOn;
+    State.enabledHintAt = Date.now();
     renderDriveActions();
+    // 状态流 4 Hz：等一帧（~250 ms）落地，再轮询 homed/mode，然后按机器人的实时回答给结论。
+    await waitMs(350);
+    await pollOnce();
+    renderDriveActions();
+    const now = driveState();
+    toast(now === 'driving'
+      ? '策略已启动 · 摇杆可以推了（机器人会动）'
+      : (turnedOn ? '已下发使能 · 但策略还没在驱动（看横幅上的原因）' : '策略已停止 · 机器人回到站立姿态'));
   }
 
   /** `robot.relax`：切断力矩。机器人会软倒，所以调用点必须先确认。 */
@@ -790,6 +947,11 @@
     if (!link || State.conn !== 'connected') { toast('未连接'); return; }
     stopNow('放松前先清零');
     const out = await link.call('robot.relax', {}, 15000);
+    if (out.ok) {
+      // robotd 的 request_relax 同时清掉使能（enabled = false）
+      State.enabledHint = false;
+      State.enabledHintAt = Date.now();
+    }
     toast(out.ok ? 'robot.relax 已下发 · 机器人会软倒' : 'robot.relax 失败：' + rpcErrorText(out.error));
     await pollOnce();
     renderDriveActions();
@@ -1018,10 +1180,15 @@
 
     const state = driveState();
     foot.classList.add('on');
-    note.textContent = state === 'driving'
-      ? rows.length + ' 个可用 · 点图标执行（会先确认）'
+    note.textContent = skillFootNote(state, rows.length);
+  }
+
+  function skillFootNote(state, count) {
+    return state === 'driving'
+      ? count + ' 个可用 · 点图标执行（会先确认）'
       : (state === 'unhomed' ? '还没站稳：robot.do 会回「正在回位」'
-        : (state === 'idle' ? '策略未启动：robot.do 会回「press Start」' : '还没读到 robot.policies'));
+        : (state === 'homing' ? '正在站立回位：robot.do 会回「正在回位」'
+          : (state === 'idle' ? '策略未启动：robot.do 会回「press Start」' : '还没读到 robot.policies')));
   }
 
   /** 只更新浮层底部那行说明，不重画瓦片 —— 瓦片每 2 s 重画一次会吃掉滚动位置和正在按下的手指。 */
@@ -1031,12 +1198,8 @@
     if (!note || !foot || !State.skillPal || State.skillRun) return;
     const rows = skillRows();
     if (!rows.length) return;
-    const state = driveState();
     foot.classList.add('on');
-    note.textContent = state === 'driving'
-      ? rows.length + ' 个可用 · 点图标执行（会先确认）'
-      : (state === 'unhomed' ? '还没站稳：robot.do 会回「正在回位」'
-        : (state === 'idle' ? '策略未启动：robot.do 会回「press Start」' : '还没读到 robot.policies'));
+    note.textContent = skillFootNote(driveState(), rows.length);
   }
 
   async function loadSkills() {
@@ -1103,7 +1266,9 @@
       if (host) host.remove();
       return;
     }
-    $('#policyNote').textContent = (pol.enabled ? 'enabled' : 'disabled') + ' · ' +
+    // `pol.enabled` 是配置 `[policy] enabled`（策略有没有加载），不是「正在驱动」——
+    // 后者只写在驾驶页的按钮上，来自 `robot.state` 流。这里照实写「已加载 / 未加载」。
+    $('#policyNote').textContent = (pol.enabled ? '已加载' : '未加载') + ' · ' +
       (pol.homed ? '已站稳' : '未站稳') + ' · ' + pol.mode + (pol.sitting ? ' · 坐着' : '');
     let host = $('#policySlots');
     if (!host) {
@@ -1191,17 +1356,20 @@
     $('#setApi').textContent = 'API ' + (State.hello ? State.hello.api_version : '—');
     const ds = driveState();
     $('#setDrive').textContent = ds === 'driving' ? '驱动中'
-      : (ds === 'idle' ? '已站稳 · 未驱动' : (ds === 'unhomed' ? '未站稳' : '驱动 —'));
+      : (ds === 'homing' ? '站立中…'
+        : (ds === 'idle' ? '已站稳 · 未驱动' : (ds === 'unhomed' ? '未站稳' : '驱动 —')));
     $('#setDrive').className = 'pill ' + (ds === 'driving' ? 'ok' : (ds === 'idle' ? 'warn' : ''));
     $('#setBat').textContent = h && h.percent !== null ? Math.round(h.percent) + '%' : '—';
     $('#setVolt').textContent = h && h.volts !== null ? fixed(h.volts, 2) + ' V' : '—';
     const online = !!(State.net && State.net.state === 'connected');
+    // 这一行是「配置鸭子要连哪个 Wi-Fi」：在线就直接用当前连接改，离线只能走蓝牙。
+    // 不叫「更换 Wi-Fi」—— 鸭子还没有 Wi-Fi（新机、搬了家）或正在用自己热点时，没有东西可「换」。
     $('#rowWifiSub').textContent = online
       ? State.net.ssid + ' · ' + (State.net.signal === undefined ? '—' : State.net.signal + '%') + ' · ' +
         (State.net.ip4 || '无地址')
-      : '鸭子不在线 —— 换网络只能走蓝牙';
+      : '鸭子不在线 —— 配置 Wi-Fi 只能走蓝牙';
     const wifiBadge = $('#rowWifiBadge');
-    if (wifiBadge) wifiBadge.textContent = online ? '直接更换' : '需要蓝牙';
+    if (wifiBadge) wifiBadge.textContent = online ? '直接配置' : '需要蓝牙';
     const directState = $('#rowDirectState');
     if (directState) {
       // The access point's gateway is the only host that means "the duck is serving its own
@@ -1264,7 +1432,7 @@
   }
 
   /**
-   * 换 Wi-Fi 有两条路，走哪条取决于鸭子还能不能用现在的网络够到。
+   * 配置 Wi-Fi 有两条路，走哪条取决于鸭子还能不能用现在的网络够到。
    *
    * - `lan`：鸭子已经在线 → 就用这条 WebSocket 直连改，扫网 6 秒、换网几秒，人不用站到旁边。
    * - `ble`：鸭子没网（新环境、第一次、被搬走过）→ 只能靠近它走 BLE：扫描→连接→认证。
@@ -1331,11 +1499,11 @@
       ? (State.robot ? State.robot.host : '走当前网络')
       : (b.device ? (b.device.name || b.device.id) : '选择机器人');
     const title = $('#provTitle');
-    if (title) title.textContent = lan ? '更换 Wi-Fi' : '蓝牙配网';
+    if (title) title.textContent = lan ? '配置 Wi-Fi' : '蓝牙配网';
     const footHint = $('#provFootHint');
     if (footHint) {
       footHint.textContent = lan
-        ? '扫描走当前网络；真正下发要临时用蓝牙（手机就在旁边），密码不经过云端。换完网回「发现」页重新连它。'
+        ? '扫描走当前网络；真正下发要临时用蓝牙（手机就在旁边），密码不经过云端。配好回「发现」页重新连它。'
         : 'Wi-Fi 密码只走蓝牙，不经过云端。配网成功后请断开蓝牙，改走 8443 驾驶。';
     }
     // 局域网这条路没有「蓝牙 / 认证」两步：把四条步骤条摆在那儿只会让人以为还差什么。
@@ -1842,15 +2010,14 @@
 
     $('#driveBack').onclick = () => { stopNow('退出驾驶'); show('discover'); };
     $('#btnStop').onclick = () => stopNow('按了 STOP');
-    $('#btnHome').onclick = () => {
-      infoSheet('站立 · robot.init', '机器人会通电并回到站立姿态',
-        '<div class="banner" style="margin-top:0"><svg class="ic"><use href="#i-alert"/></svg><div>' +
-        '确认支撑面平稳、周围没有人和线。<b>没站稳时不能驾驶</b>。</div></div>',
-        [{ label: '确认站立', kind: 'primary', run: () => standUp() }, { label: '取消' }]);
+    // 手柄的 Start 键有两半：站立（robot.init）与驱动（robot.enable，开关切换）。
+    // 少了后一半，机器人会站着但一步不走，而且 robot.move 照样回 accepted —— 所以主按钮按
+    // 当前状态分派：未站稳 → 确认后 robot.init；已站立未使能 ↔ 驱动中 → robot.enable 切换。
+    $('#btnStart').onclick = () => {
+      const state = driveState();
+      if (state === 'unhomed') askStandUp();
+      else if (state === 'idle' || state === 'driving') toggleEnable();
     };
-    // 手柄的 Start 键有两半：站立（robot.init）+ 驱动（robot.enable）。
-    // 少了后一半，机器人会站着但一步不走，而且 robot.move 照样回 accepted —— 所以这一颗必须有。
-    $('#btnEnable').onclick = () => toggleEnable();
     $('#btnRelax').onclick = () => {
       infoSheet('放松关节 · robot.relax', '切断舵机力矩',
         '<div class="banner bad" style="margin-top:0"><svg class="ic"><use href="#i-alert"/></svg><div>' +
@@ -1976,7 +2143,7 @@
     const state = driveState();
     // 只有「站稳 + 策略在驱动」才放开摇杆：其余情况推了也不会动，锁住并说清原因。
     // 技能执行期间也锁住 —— 见 driveBlocked 的同一条理由。
-    const blocked = State.conn !== 'connected' || state === 'unhomed' || state === 'idle' || !!State.skillRun;
+    const blocked = State.conn !== 'connected' || state !== 'driving' || !!State.skillRun;
     $('#padMove').classList.toggle('disabled', blocked);
     $('#padTurn').classList.toggle('disabled', blocked);
     renderDriveActions();
@@ -1987,6 +2154,8 @@
     if (state === 'unhomed') {
       // ui-spec §3.1 的原文：不翻译，直接说清会怎么被拒
       showDriveBanner('还没站稳', '还没站稳：robot.move 会被拒绝（not home yet）· 先按「站立」');
+    } else if (state === 'homing') {
+      showDriveBanner('正在站立回位', 'robot.init 已下发：约 2 秒回到站立姿态，站稳后才能按「驱动」');
     } else if (state === 'idle') {
       // robot.move 回 accepted 却不产生运动 —— 必须说出来，否则就是「点了没反应」
       showDriveBanner('已站稳，但策略没在驱动',

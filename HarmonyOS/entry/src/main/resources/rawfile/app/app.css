@@ -340,6 +340,14 @@ input:focus { border-color: rgba(255, 197, 61, .45); }
   color: #C8F7DC;
 }
 .dact.on .ic { color: #8EF0B6; }
+/* robot.init 回位中（robot.state 的 policy = homing，约 2 秒）：琥珀色，按钮此时不可再按 */
+.dact.busy {
+  background: rgba(52, 40, 14, .46);
+  border-color: rgba(255, 216, 115, .55);
+  color: #FFE9B0;
+}
+.dact.busy .ic { color: #FFD873; }
+.dact.busy:disabled { opacity: .86; }
 .dact.danger {
   background: rgba(44, 20, 19, .40);
   border-color: rgba(255, 95, 87, .42);
